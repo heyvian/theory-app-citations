@@ -1,0 +1,742 @@
+import '@fontsource/instrument-serif/latin-400.css';
+import '@fontsource/instrument-serif/latin-400-italic.css';
+import '@fontsource-variable/dm-sans';
+import './style.css';
+import {
+  createIcons, LayoutPanelTop, LibraryBig, Quote, Search, FileText,
+  CircleHelp, Plus, Sparkles, Check, BookOpen, Upload, Settings2, X, Image, Copy,
+  Download, CalendarDays, LockKeyhole, Layers3, Pencil, ScanText, CheckCircle2, PanelTop,
+  ChevronRight, TriangleAlert, Menu, Trash2, FolderOpen,
+} from 'lucide';
+import { allReadings, saveReading, removeReading, loadDraft, saveDraft } from './store.js';
+import { citationFormats, citationText, missingFields } from './citations.js';
+import { generateOutline, cleanQuery, candidateKey, outlineCoverage, searchPassages } from './outline.js';
+
+const icons = { LayoutPanelTop, LibraryBig, Quote, Search, FileText,
+  CircleHelp, Plus, Sparkles, Check, BookOpen, Upload, Settings2, X, Image, Copy,
+  Download, CalendarDays, LockKeyhole, Layers3, Pencil, ScanText, CheckCircle2, PanelTop,
+  ChevronRight, TriangleAlert, Menu, Trash2, FolderOpen };
+const app = document.querySelector('#app');
+const dialog = document.querySelector('#dialog');
+const notices = document.querySelector('#notices');
+const initial = loadDraft();
+const urlView = location.hash.slice(1);
+const views = [
+  ['workspace', 'Essay workspace', 'layout-panel-top'],
+  ['library', 'Reading library', 'library-big'],
+  ['search', 'Passage search', 'search'],
+  ['citations', 'Citation desk', 'quote'],
+];
+const state = {
+  view: views.some(([id]) => id === urlView) ? urlView : 'workspace',
+  readings: [], prompt: initial.prompt || '', outline: initial.outline || null,
+  language: initial.language || 'synthesis', citationStyle: initial.citationStyle || 'Chicago 17',
+  loaded: false, menu: false, search: '', results: [], busy: '', working: false, uploading: false,
+};
+const example = 'How should architects balance the reuse of existing buildings with the need for new public access? I want to test whether keeping a building’s existing structure can guide the design of a civic library.';
+const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+const svg = name => '<i data-lucide="' + name + '" aria-hidden="true"></i>';
+const getPdf = () => import('./pdf.js');
+const getReading = id => state.readings.find(reading => reading.id === id);
+const validEvidence = () => state.outline?.sections.flatMap(section => section.evidence).filter(item => getReading(item.readingId)) || [];
+const readingTitle = reading => reading.meta.title || reading.fileName;
+const formatNumber = value => String(value).padStart(2, '0');
+let captureURL;
+let modalFormats = [];
+let modalState;
+let outlineController;
+
+function persist() {
+  const ok = saveDraft({ prompt: state.prompt, outline: state.outline, language: state.language, citationStyle: state.citationStyle });
+  if (!ok) notify('Browser storage is full or unavailable. The draft is open for this session.');
+}
+
+let noticeTimer;
+function notify(message) {
+  notices.textContent = message;
+  notices.classList.add('visible');
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => notices.classList.remove('visible'), 5200);
+}
+
+function iconize(root) {
+  createIcons({ icons, root });
+}
+
+function button(label, icon, action, style = 'secondary', attributes = '') {
+  return '<button type="button" class="button ' + style + '" data-action="' + action + '" ' + attributes + '>' +
+    (icon ? svg(icon) : '') + '<span>' + label + '</span></button>';
+}
+
+function route(view) {
+  state.view = view;
+  state.menu = false;
+  if (location.hash !== '#' + view) history.pushState(null, '', '#' + view);
+  render();
+  window.scrollTo({ top: 0, behavior: 'instant' });
+  document.querySelector('#main')?.focus({ preventScroll: true });
+}
+
+function render() {
+  const previousInput = document.activeElement?.id;
+  const selection = previousInput === 'research-prompt' ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+  const current = views.find(([view]) => view === state.view);
+  app.innerHTML = `
+    <div class="shell">
+      <aside class="sidebar ${state.menu ? 'sidebar-open' : ''}" aria-label="Workspace navigation">
+        <a class="brand" href="#workspace" data-nav="workspace" aria-label="Margin essay workspace">
+          <img src="./margin.svg" alt="" width="40" height="40"><span>Margin<span class="brand-period">.</span></span>
+        </a>
+        <div class="course-mark">ARCH 602 <span></span> FALL 2026</div>
+        <nav class="nav">${views.map(([id, label, name]) => `
+          <a class="nav-link ${id === state.view ? 'selected' : ''}" href="#${id}" data-nav="${id}" ${id === state.view ? 'aria-current="page"' : ''}>
+            ${svg(name)}<span>${label}</span>${id === 'library' && state.readings.length ? '<small>' + state.readings.length + '</small>' : ''}
+          </a>`).join('')}</nav>
+        <div class="sidebar-bottom">
+          <button type="button" class="brief-tile" data-action="brief">
+            <span class="brief-tile-icon">${svg('file-text')}</span>
+            <span><strong>Assignment brief</strong><small>Requirements &amp; format</small></span>
+            ${svg('chevron-right')}
+          </button>
+          <div class="privacy">${svg('lock-keyhole')} Saved on this device</div>
+        </div>
+      </aside>
+      <div class="main-shell">
+        <header class="topbar">
+          <div class="breadcrumb"><button type="button" class="icon-button menu-button" data-action="menu" aria-expanded="${state.menu}" aria-label="Toggle navigation">${svg('menu')}</button>
+            <span>Workspace</span>${svg('chevron-right')}<strong>${current[1]}</strong>
+          </div>
+          <div class="top-actions">
+            <span class="date">${svg('calendar-days')} Due Dec 9, 2026</span>
+            <button type="button" class="icon-button top-help" data-action="brief" aria-label="Open assignment brief" title="Assignment brief">${svg('circle-help')}</button>
+          </div>
+        </header>
+        <main id="main" tabindex="-1" class="content">${({ workspace, library, search, citations })[state.view]()}</main>
+      </div>
+    </div>`;
+  iconize(app);
+  if (selection) {
+    const input = document.querySelector('#research-prompt');
+    input?.focus({ preventScroll: true });
+    input?.setSelectionRange(...selection);
+  }
+}
+
+function workspace() {
+  const indexed = state.readings.filter(reading => reading.pages.some(page => page.characterCount >= 36));
+  const assignment = outlineCoverage(state.outline, state.readings);
+  const count = state.outline ? assignment.assigned : indexed.filter(reading => reading.meta.assigned).length;
+  const sessionCount = state.outline ? assignment.sessions.length : new Set(indexed.filter(reading => reading.meta.assigned && reading.meta.session).map(reading => reading.meta.session.trim().toLowerCase())).size;
+  return `
+    <section class="hero">
+      <div class="hero-copy">
+        <p class="kicker"><span></span> DESIGN THEORY ESSAY</p>
+        <h1>An argument built<br>from <em>evidence.</em></h1>
+        <p>Turn your research question into a working outline grounded in course readings and page-level citations.</p>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <div class="draft-grid"></div><div class="art-axis y"></div><div class="art-axis x"></div>
+        <div class="arch arch-back"></div><div class="arch arch-mid"></div><div class="arch arch-front"></div>
+        <div class="art-dot dot-one"></div><div class="art-dot dot-two"></div>
+      </div>
+    </section>
+    <div class="workspace-grid">
+      <section class="panel compose">
+        <header class="panel-header"><div class="section-icon olive">${svg('pencil')}</div><div><h2>Shape your argument</h2><p>Start with a question, idea, or working thesis.</p></div></header>
+        <form id="research-form">
+          <div class="label-row"><label for="research-prompt">Your research prompt</label><button type="button" class="text-button" data-action="example">Use an example</button></div>
+          <textarea id="research-prompt" rows="5" maxlength="5000" placeholder="What are you trying to argue, and what design decision might it change?">${escape(state.prompt)}</textarea>
+          <div class="compose-controls">
+            <button type="button" class="language-button" data-action="language" title="Language model settings">${svg('settings-2')} <span>Language settings</span></button>
+            ${state.working ? button('Stop', 'x', 'stop') : '<button type="submit" class="button primary generate">' + svg('sparkles') + '<span>Generate outline</span></button>'}
+          </div>
+          <div class="inline-status" id="generation-status" role="status" ${state.busy ? '' : 'hidden'}>${escape(state.busy)}</div>
+        </form>
+      </section>
+      <section class="panel readiness">
+        <header class="panel-header"><div class="section-icon violet">${svg('layers-3')}</div><div><h2>${state.outline ? 'Outline coverage' : 'Assignment targets'}</h2><p>ARCH 602 requirements</p></div></header>
+        <div class="targets">
+          <div class="target">${svg(count >= 8 ? 'check-circle-2' : 'book-open')}<div><strong>Assigned readings</strong><span>${state.outline ? 'Cited in this outline' : 'Indexed in your library'}</span></div><b>${count} / 8</b></div>
+          <div class="target">${svg(sessionCount === 3 ? 'check-circle-2' : 'layers-3')}<div><strong>Course sessions</strong><span>${state.outline ? 'Represented in this outline' : 'Tag readings by session'}</span></div><b>${sessionCount} / 3</b></div>
+          <div class="target">${svg('quote')}<div><strong>Citation style</strong><span>Notes and Bibliography</span></div><b>Chicago 17</b></div>
+        </div>
+        ${button('Add readings', 'plus', 'upload-library', 'light')}
+      </section>
+    </div>
+    <section id="outline-area" class="outline-area" aria-labelledby="outline-title">
+      <header class="section-heading"><div><h2 id="outline-title">Essay outline</h2><p>Build from theory to a concrete design decision.</p></div>
+        ${state.outline ? button('Export outline', 'download', 'export') : ''}
+      </header>
+      ${state.outline ? outlineMarkup() : empty('file-text', 'Your outline will appear here', 'Add course readings and a research prompt to generate a section-by-section plan with linked evidence.')}
+    </section>`;
+}
+
+function empty(icon, title, copy, action = '') {
+  return `<div class="empty"><div class="empty-icon">${svg(icon)}</div><h3>${title}</h3><p>${copy}</p>${action}</div>`;
+}
+
+function outlineMarkup() {
+  const outline = state.outline;
+  const coverage = outlineCoverage(outline, state.readings);
+  const changed = outline.readingIds.length !== state.readings.length || outline.readingIds.some(id => !getReading(id));
+  return `
+    <div class="outline-focus panel">
+      <div class="section-icon olive">${svg('sparkles')}</div>
+      <div><h3>${outline.synthesis ? 'Working thesis to test' : 'Research focus'}</h3><p>${escape(outline.synthesis?.thesis || outline.query)}</p>
+      ${outline.synthesis ? '<small>Based on your prompt · verify interpretations against the linked passages</small>' : ''}</div>
+    </div>
+    ${changed ? '<p class="callout">' + svg('triangle-alert') + ' Your library has changed. Generate the outline again to include new or removed readings.</p>' : ''}
+    ${coverage.assigned < 8 || coverage.sessions.length !== 3 ? '<p class="callout">' + svg('triangle-alert') + ' This outline cites ' + coverage.assigned + ' assigned ' + (coverage.assigned === 1 ? 'reading' : 'readings') + ' across ' + coverage.sessions.length + ' tagged ' + (coverage.sessions.length === 1 ? 'session' : 'sessions') + (coverage.untagged ? '. ' + coverage.untagged + ' cited readings still need a session tag.' : '.') + '</p>' : ''}
+    ${outline.sections.map((section, index) => {
+      const evidence = section.evidence.filter(item => getReading(item.readingId));
+      return `<article class="panel outline-section">
+        <header><span class="outline-index">${formatNumber(index + 1)}</span><div><h3>${section.title}</h3><p>${section.range}</p></div></header>
+        <p>${escape(section.prompt)}</p>
+        <p class="writing-move">${escape(outline.synthesis?.moves[index] || section.task)}</p>
+        ${evidence.length ? '<div class="section-evidence">' + evidence.map((item, position) => evidenceCard(item, 'outline', 'S' + (index + 1) + 'P' + (position + 1))).join('') + '</div>' :
+          index > 0 && index < 4 ? '<p class="no-evidence">Look for a passage that supports this move before drafting this section.</p>' : ''}
+      </article>`;
+    }).join('')}`;
+}
+
+function evidenceCard(item, collection, label = '') {
+  const reading = getReading(item.readingId);
+  if (!reading) return '';
+  return `<button type="button" class="evidence-card" data-action="evidence" data-collection="${collection}" data-key="${escape(candidateKey(item))}">
+    <span class="evidence-icon">${svg('quote')}</span>
+    <span><strong>${label ? '<small>' + label + '</small> ' : ''}${escape(readingTitle(reading))}</strong>
+    <span class="excerpt">${escape(item.text)}</span>
+    <span class="evidence-location">PDF page ${item.page}${item.semantic ? ' · semantic match' : ''}${item.terms?.length ? ' · ' + escape(item.terms.slice(0, 4).join(', ')) : ''}</span></span>
+    ${svg('chevron-right')}
+  </button>`;
+}
+
+function intro(kicker, title, copy, action = '') {
+  return `<header class="page-intro"><div><p class="kicker"><span></span> ${kicker}</p><h1>${title}</h1><p>${copy}</p></div>${action}</header>`;
+}
+
+function library() {
+  return `
+    ${intro('SOURCE MATERIAL', 'Reading library', 'Add your assigned readings, confirm their publication details, and organize them by course session.')}
+    <div id="dropzone" class="dropzone">
+      <div class="empty-icon">${svg('upload')}</div>
+      <strong>Drop your course PDFs here</strong><p>Text PDFs are indexed immediately. Image-only pages can be processed with OCR.</p>
+      <div class="upload-actions">${button('Choose PDFs', 'plus', 'upload', 'primary', state.uploading ? 'disabled' : '')}
+      ${button('Choose a folder', 'folder-open', 'folder', 'secondary', state.uploading ? 'disabled' : '')}</div>
+      <input id="pdf-input" type="file" accept="application/pdf,.pdf" multiple hidden>
+      <input id="folder-input" type="file" webkitdirectory multiple hidden>
+      <p id="upload-status" class="inline-status" role="status" ${state.busy && state.uploading ? '' : 'hidden'}>${escape(state.busy)}</p>
+    </div>
+    <section class="library-list"><div class="section-heading"><div><h2>Your readings</h2><p>${state.readings.length} ${state.readings.length === 1 ? 'document' : 'documents'} in this browser</p></div></div>
+      ${state.readings.length ? '<div class="panel reading-rows">' + state.readings.map(readingRow).join('') + '</div>' :
+        empty('library-big', state.loaded ? 'Your library is empty' : 'Opening your library…', state.loaded ? 'Upload PDFs to start building a source library for your outline.' : 'Reading documents saved on this device.')}
+    </section>`;
+}
+
+function readingRow(reading) {
+  const scan = reading.pages.filter(page => page.characterCount < 36 && !page.ocr).length;
+  const missing = missingFields(reading.meta);
+  return `<article class="reading-row">
+    <span class="section-icon violet">${svg('file-text')}</span>
+    <div class="reading-description"><h3>${escape(readingTitle(reading))}</h3>
+      <p>${escape([reading.meta.authors, reading.meta.year, reading.meta.session].filter(Boolean).join(' · ') || reading.fileName)}</p>
+      <div class="tags"><span>${reading.pages.length} PDF ${reading.pages.length === 1 ? 'page' : 'pages'}</span>
+      <span>${reading.meta.assigned ? 'Assigned' : 'Outside source'}</span>
+      ${scan ? '<span class="tag-warn">' + scan + ' to scan</span>' : ''}
+      ${!reading.meta.confirmed || missing.length ? '<span class="tag-warn">Check citation details</span>' : ''}</div>
+    </div>
+    <div class="row-actions">
+      ${scan ? button('Run OCR', 'scan-text', 'ocr', 'secondary', 'data-id="' + escape(reading.id) + '"' + (state.uploading ? ' disabled' : '')) : ''}
+      ${button('Edit details', 'pencil', 'metadata', 'secondary', 'data-id="' + escape(reading.id) + '"')}
+    </div>
+  </article>`;
+}
+
+function search() {
+  return `
+    ${intro('FIND A PASSAGE', 'Passage search', 'Search the uploaded readings by exact wording or keywords. Open a result to verify it on the original PDF page.')}
+    <form id="search-form" class="panel search-form"><label for="passage-query">Word or phrase</label><div><input id="passage-query" type="search" value="${escape(state.search)}" placeholder="For example, ornament and structure" required><button type="submit" class="button primary">${svg('search')} Search</button></div></form>
+    <div class="section-heading space-top"><div><h2>Results</h2>${state.search ? '<p>' + state.results.length + ' matching ' + (state.results.length === 1 ? 'page' : 'pages') + '</p>' : ''}</div></div>
+    ${state.results.length ? '<div class="result-list">' + state.results.map(item => evidenceCard(item, 'search')).join('') + '</div>' :
+      empty('search', state.search ? 'No matching passages' : 'Find text across your readings', state.search ? 'Try a shorter phrase or check whether your scanned readings need OCR.' : 'Exact phrase matches appear first, followed by passages containing all search terms.')}
+  `;
+}
+
+function citations() {
+  const items = validEvidence();
+  return `
+    ${intro('VERIFY YOUR SOURCES', 'Citation desk', 'Review source passages and copy Chicago notes, bibliography entries, APA references, and MLA citations.')}
+    ${items.length ? '<div class="result-list">' + items.map(item => evidenceCard(item, 'outline')).join('') + '</div>' :
+      empty('quote', 'No outline citations yet', 'Generate an outline to collect its cited passages here. You can also open a citation directly from your passage search.', button('Go to passage search', 'search', 'search-view', 'secondary'))}
+  `;
+}
+
+function showModal(title, kicker, body, options = {}) {
+  const wasOpen = dialog.open;
+  dialog.className = options.wide ? 'wide-dialog' : '';
+  dialog.innerHTML = `<div class="dialog-head"><div><p class="kicker"><span></span> ${kicker}</p><h2 id="dialog-title">${escape(title)}</h2></div><button type="button" class="icon-button" data-action="close" aria-label="Close dialog">${svg('x')}</button></div>${body}`;
+  dialog.setAttribute('aria-labelledby', 'dialog-title');
+  iconize(dialog);
+  if (!wasOpen) dialog.showModal();
+}
+
+function showBrief() {
+  showModal('Design Theory Essay', 'ARCH 602 ASSIGNMENT BRIEF', `
+    <div class="brief-body">
+      <blockquote>How can ideas encountered in architectural theory help you construct a framework for making architectural judgments and decisions?</blockquote>
+      <dl><div><dt>Due</dt><dd>December 9, 2026</dd></div><div><dt>Length</dt><dd>2,000–3,000 words, excluding notes and bibliography</dd></div><div><dt>Readings</dt><dd>At least eight assigned readings from three course sessions</dd></div><div><dt>Formatting</dt><dd>Chicago Manual of Style, 17th edition, Notes and Bibliography</dd></div></dl>
+      <h3>Three levels of thinking</h3><ol><li>Establish a cultural or disciplinary position about architecture today.</li><li>Turn the position into a design sensibility or way of working.</li><li>Demonstrate one concrete consequence for an architectural decision or project.</li></ol>
+    </div>`);
+}
+
+function showLanguage() {
+  showModal('Language settings', 'OUTLINE BUILDER', `
+    <form id="language-form" class="dialog-form">
+      <label class="radio-option"><input type="radio" name="language" value="synthesis" ${state.language === 'synthesis' ? 'checked' : ''}><span><strong>Semantic matching and synthesis</strong><small>Find related ideas and draft a working thesis with the browser’s writing model, or Qwen 2.5 on WebGPU. The first model download can be large. If unavailable, your outline still uses retrieved evidence.</small></span></label>
+      <label class="radio-option"><input type="radio" name="language" value="semantic" ${state.language === 'semantic' ? 'checked' : ''}><span><strong>Semantic matching</strong><small>Find related passages by meaning with a downloadable language model, then organize them around the assignment.</small></span></label>
+      <label class="radio-option"><input type="radio" name="language" value="keywords" ${state.language === 'keywords' ? 'checked' : ''}><span><strong>Keyword matching</strong><small>Use matching words and architecture concepts without downloading a model.</small></span></label>
+      <p class="form-hint">The models run on your device. Your prompt and readings stay in this browser.</p>
+      <div class="dialog-actions"><button class="button primary" type="submit">Save settings</button></div>
+    </form>`);
+}
+
+function field(meta, key, label, placeholder = '', options = '') {
+  return `<label class="field"><span>${label}</span><input name="${key}" value="${escape(meta[key])}" placeholder="${placeholder}" ${options}></label>`;
+}
+
+function showMetadata(reading, fromEvidence = false) {
+  if (!reading) return;
+  const m = reading.meta;
+  const sessions = [...new Set(state.readings.map(item => item.meta.session?.trim()).filter(Boolean))].sort();
+  showModal('Edit citation details', 'READING LIBRARY', `
+    <form id="metadata-form" class="dialog-form" data-id="${escape(reading.id)}" data-back="${fromEvidence}">
+      <p class="form-hint file-hint">${svg('file-text')} ${escape(reading.fileName)}</p>
+      <div class="metadata-grid">
+        ${field(m, 'title', 'Title', '', 'required')}
+        <label class="field"><span>Publication type</span><select name="kind">
+          ${[['book', 'Book'], ['chapter', 'Book chapter or essay'], ['article', 'Journal article']].map(([key, label]) => '<option value="' + key + '" ' + (m.kind === key ? 'selected' : '') + '>' + label + '</option>').join('')}
+        </select></label>
+        ${field(m, 'authors', 'Authors', 'First Last; First Last')}
+        ${field(m, 'year', 'Year', '1993')}
+        ${field(m, 'container', 'Book or journal title')}
+        ${field(m, 'editors', 'Editors', 'First Last; First Last')}
+        ${field(m, 'publisher', 'Publisher')}
+        ${field(m, 'place', 'Publication city')}
+        ${field(m, 'volume', 'Journal volume')}
+        ${field(m, 'issue', 'Journal issue')}
+        ${field(m, 'publicationPages', 'Chapter or article page range', '24–31')}
+        ${field(m, 'edition', 'Edition', '2nd ed.')}
+        ${field(m, 'shortTitle', 'Short title for notes')}
+        ${field(m, 'apaTitle', 'APA title in sentence case')}
+        ${field(m, 'doi', 'DOI')}
+        ${field(m, 'url', 'Publication URL', 'https://…', 'type="url"')}
+        ${field(m, 'session', 'Course session', 'For example, Session 4', 'list="sessions"')}
+        <datalist id="sessions">${sessions.map(session => '<option value="' + escape(session) + '">').join('')}</datalist>
+      </div>
+      <div class="page-mapping"><h3>Printed page numbers</h3><p class="form-hint">If the PDF page and printed number differ, enter one pair. Later pages use the same offset.</p>
+        <div class="metadata-grid">${field(m, 'firstPdfPage', 'PDF page', '1', 'type="number" min="1" max="' + reading.pages.length + '"')}
+        ${field(m, 'firstPrintPage', 'Printed page number', '77', 'type="number" min="1"')}</div>
+      </div>
+      <label class="checkbox"><input type="checkbox" name="assigned" ${m.assigned ? 'checked' : ''}> Assigned course reading</label>
+      <label class="checkbox"><input type="checkbox" name="confirmed" ${m.confirmed ? 'checked' : ''}> I’ve checked these details against the publication</label>
+      <div class="dialog-actions spaced">
+        ${button('Remove reading', 'trash-2', 'remove', 'danger-text', 'data-id="' + escape(reading.id) + '"')}
+        <button type="submit" class="button primary">Save details</button>
+      </div>
+    </form>`, { wide: true });
+}
+
+function citationMarkup() {
+  return modalFormats.filter(format => format.group === state.citationStyle).map(format => `
+    <article class="citation-format"><div><h3>${format.label}</h3><p>${format.segments.map(part =>
+      part.style === 'italic' ? '<em>' + escape(part.text) + '</em>' :
+        part.style === 'quote' ? '“' + escape(part.text) + '”' : escape(part.text)).join('')}</p></div>
+      <button type="button" class="icon-button" data-action="copy" data-format="${escape(format.label)}" aria-label="Copy ${escape(format.label)}" title="Copy citation">${svg('copy')}</button>
+    </article>`).join('');
+}
+
+async function showEvidence(item, full = false) {
+  const reading = getReading(item.readingId);
+  const page = reading?.pages.find(page => page.number === item.page);
+  if (!page) return;
+  modalState = { item, full };
+  const { pageLocator, passageBounds, renderEvidence } = await getPdf();
+  if (modalState?.item !== item || modalState?.full !== full) return;
+  const locator = pageLocator(reading, page);
+  modalFormats = citationFormats(reading.meta, locator);
+  const missing = missingFields(reading.meta);
+  if (captureURL) URL.revokeObjectURL(captureURL);
+  captureURL = undefined;
+  showModal(readingTitle(reading), 'SOURCE EVIDENCE', `
+    <div class="evidence-body">
+      <div class="proof-header"><div><strong>PDF page ${item.page} · citation page ${escape(locator.value)}</strong><p>${escape(locator.basis)}${page.ocr ? ' · OCR transcript' : ''}</p></div>
+      ${button(full ? 'Passage crop' : 'Full page', 'panel-top', 'toggle-capture', 'secondary')}</div>
+      <figure class="proof-image" id="proof-image"><p role="status">Rendering the original PDF…</p></figure>
+      <div class="proof-actions">${button('Download PNG', 'download', 'save-image', 'secondary', 'id="save-image" disabled')}
+      ${button('Open original PDF', 'file-text', 'open-pdf', 'secondary')}</div>
+      <details class="transcript"><summary>Passage transcript</summary><blockquote>${escape(item.text)}</blockquote></details>
+      ${missing.length || !reading.meta.confirmed || locator.provisional ? `<div class="callout metadata-callout">${svg('triangle-alert')}<span>${missing.length ? 'Missing details: ' + escape(missing.join(', ')) + '.' : locator.provisional ? 'Confirm the printed page number for the citation.' : 'Check the publication details before submitting.'}</span>
+        <button type="button" class="text-button" data-action="edit-evidence" data-id="${escape(reading.id)}">Edit details</button></div>` : ''}
+      <div class="style-tabs" aria-label="Citation style">${['Chicago 17', 'APA 7', 'MLA 9'].map(style =>
+        '<button type="button" aria-pressed="' + (style === state.citationStyle) + '" class="' + (style === state.citationStyle ? 'active' : '') + '" data-action="style" data-style="' + style + '">' + style + '</button>').join('')}</div>
+      <div id="citation-formats">${citationMarkup()}</div>
+    </div>`, { wide: true });
+  const target = dialog.querySelector('#proof-image');
+  try {
+    const blob = await renderEvidence(reading, item.page, full ? null : passageBounds(page, item.start, item.end));
+    if (target !== dialog.querySelector('#proof-image') || !dialog.open) return;
+    captureURL = URL.createObjectURL(blob);
+    const image = document.createElement('img');
+    image.src = captureURL;
+    image.alt = full ? 'Original PDF page ' + item.page : 'Screenshot of the cited passage on PDF page ' + item.page;
+    target.replaceChildren(image);
+    dialog.querySelector('#save-image').disabled = false;
+  } catch (error) {
+    if (target === dialog.querySelector('#proof-image')) target.textContent = 'The screenshot could not render. You can open the original PDF.';
+  }
+}
+
+function status(value) {
+  state.busy = value;
+  for (const id of ['generation-status', 'upload-status']) {
+    const element = document.getElementById(id);
+    if (element) {
+      element.hidden = !value;
+      element.textContent = value;
+    }
+  }
+}
+
+async function fileId(file) {
+  if (!crypto.subtle) return [file.name, file.size, file.lastModified].join(':');
+  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function upload(files) {
+  if (state.uploading) return;
+  const pdfs = [...files].filter(file => /\.pdf$/i.test(file.name) || file.type === 'application/pdf');
+  if (!pdfs.length) return notify('Choose one or more PDF files.');
+  state.uploading = true;
+  render();
+  const errors = [];
+  let added = 0;
+  try {
+    const { indexPdf } = await getPdf();
+    for (const file of pdfs) {
+      try {
+        status('Opening ' + file.name + '…');
+        const id = await fileId(file);
+        if (getReading(id)) continue;
+        const data = await indexPdf(file, (page, total) => status(file.name + ' · indexing page ' + page + ' of ' + total));
+        const reading = { ...data, id, created: Date.now() };
+        await saveReading(reading);
+        state.readings.push(reading);
+        added++;
+      } catch (error) {
+        errors.push(file.name + ' (' + (error.name === 'PasswordException' ? 'password protected' : error.message || 'could not open') + ')');
+      }
+    }
+  } catch (error) {
+    errors.push(error.message || 'Could not load the PDF tools.');
+  } finally {
+    state.uploading = false;
+    status('');
+    render();
+  }
+  if (errors.length) notify('Could not add ' + errors.join('; '));
+  else notify(added ? added + (added === 1 ? ' reading added.' : ' readings added.') : 'These PDFs are already in your library.');
+}
+
+async function runOcr(reading) {
+  if (!reading || state.uploading) return;
+  state.uploading = true;
+  render();
+  status('Loading OCR…');
+  try {
+    const { ocrPdf } = await getPdf();
+    const updated = await ocrPdf(reading, (page, total) => status('Recognizing scan ' + page + ' of ' + total + ' in ' + readingTitle(reading) + '…'));
+    await saveReading(updated);
+    state.readings = state.readings.map(item => item.id === updated.id ? updated : item);
+    notify('OCR complete. Check the PDF crop before quoting scanned text.');
+  } catch (error) {
+    notify('OCR failed: ' + (error.message || 'could not recognize this PDF'));
+  } finally {
+    state.uploading = false;
+    status('');
+    render();
+  }
+}
+
+async function buildOutline() {
+  if (state.working) return;
+  const query = cleanQuery(state.prompt);
+  if (query.length < 8) {
+    document.querySelector('#research-prompt')?.focus();
+    return notify('Enter a research question, thesis, or idea before generating an outline.');
+  }
+  if (!state.readings.some(reading => reading.pages.some(page => page.characterCount >= 36))) {
+    return notify('Add a searchable course PDF or run OCR on a scanned reading first.');
+  }
+  const readings = [...state.readings];
+  const language = state.language;
+  outlineController = new AbortController();
+  const { signal } = outlineController;
+  state.working = true;
+  render();
+  status('Preparing your outline…');
+  const messages = [];
+  try {
+    let semantic = [];
+    let languageTools;
+    if (language !== 'keywords') {
+      try {
+        languageTools = await import('./language.js');
+        semantic = await languageTools.rankByMeaning(query, readings, status, signal);
+      } catch (error) {
+        if (signal.aborted) return;
+        messages.push('Semantic matching was unavailable. Used keyword and concept matching.');
+      }
+    }
+    const outline = generateOutline(query, readings, semantic);
+    state.outline = outline;
+    persist();
+    if (state.view === 'workspace') render();
+    if (language === 'synthesis' && languageTools && outline.sections.some(section => section.evidence.length)) {
+      try {
+        outline.synthesis = await languageTools?.addSynthesis(outline, readings, status, signal);
+      } catch (error) {
+        if (signal.aborted) return;
+        messages.push('The on-device writing model was unavailable. The outline includes source evidence and writing prompts.');
+      }
+    }
+    if (signal.aborted) return;
+    state.outline = outline;
+    persist();
+    if (messages.length) notify(messages.join(' '));
+  } catch (error) {
+    if (!signal.aborted) notify('Could not generate the outline: ' + (error.message || 'unexpected error'));
+  } finally {
+    state.working = false;
+    status('');
+    render();
+    if (!signal.aborted && state.view === 'workspace' && state.outline?.query === query) {
+      document.querySelector('#outline-area')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+}
+
+function download(url, name) {
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+}
+
+function exportOutline() {
+  const outline = state.outline;
+  if (!outline) return;
+  getPdf().then(({ pageLocator }) => {
+    const lines = ['# ARCH 602 Design Theory Essay Outline', '', 'Research prompt: ' + outline.query, ''];
+    if (outline.synthesis) lines.push('Working thesis: ' + outline.synthesis.thesis, '');
+    const bibliography = new Map();
+    for (const [index, section] of outline.sections.entries()) {
+      lines.push('## ' + (index + 1) + '. ' + section.title + ' (' + section.range + ')', '', section.prompt, '', outline.synthesis?.moves[index] || section.task, '');
+      for (const item of section.evidence) {
+        const reading = getReading(item.readingId);
+        if (!reading) continue;
+        const page = reading.pages.find(page => page.number === item.page);
+        const locator = pageLocator(reading, page);
+        const formats = citationFormats(reading.meta, locator);
+        if (!bibliography.has(reading.id)) bibliography.set(reading.id, citationText(formats[2]));
+        lines.push('> ' + item.text, '', 'Note: ' + citationText(formats[0]), 'Source: ' + reading.fileName + ', PDF page ' + item.page + ' (' + locator.basis + ').', '');
+      }
+    }
+    if (bibliography.size) lines.push('## Chicago bibliography', '', ...[...bibliography.values()].sort(), '');
+    const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/markdown' }));
+    download(url, 'ARCH-602-essay-outline.md');
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  });
+}
+
+app.addEventListener('input', event => {
+  if (event.target.id === 'research-prompt') {
+    state.prompt = event.target.value;
+    saveDraft({ ...loadDraft(), prompt: state.prompt });
+  }
+});
+
+app.addEventListener('change', event => {
+  if (['pdf-input', 'folder-input'].includes(event.target.id)) upload(event.target.files);
+});
+
+app.addEventListener('submit', event => {
+  event.preventDefault();
+  if (event.target.id === 'research-form') buildOutline();
+  if (event.target.id === 'search-form') {
+    state.search = event.target.querySelector('input').value.trim();
+    state.results = searchPassages(state.search, state.readings);
+    render();
+    document.querySelector('#passage-query')?.focus();
+  }
+});
+
+app.addEventListener('dragover', event => {
+  if (event.target.closest('#dropzone')) {
+    event.preventDefault();
+    event.target.closest('#dropzone').classList.add('dragging');
+  }
+});
+app.addEventListener('dragleave', event => {
+  if (!event.target.closest('#dropzone')?.contains(event.relatedTarget)) event.target.closest('#dropzone')?.classList.remove('dragging');
+});
+app.addEventListener('drop', event => {
+  if (event.target.closest('#dropzone')) {
+    event.preventDefault();
+    upload(event.dataTransfer.files);
+  }
+});
+
+dialog.addEventListener('close', () => {
+  if (captureURL) URL.revokeObjectURL(captureURL);
+  captureURL = undefined;
+  modalState = undefined;
+});
+
+dialog.addEventListener('submit', async event => {
+  event.preventDefault();
+  const data = new FormData(event.target);
+  if (event.target.id === 'language-form') {
+    state.language = data.get('language');
+    persist();
+    dialog.close();
+  }
+  if (event.target.id === 'metadata-form') {
+    const reading = getReading(event.target.dataset.id);
+    if (!reading) return;
+    if (Boolean(data.get('firstPdfPage')) !== Boolean(data.get('firstPrintPage'))) {
+      notify('Enter both page numbers, or leave both fields empty.');
+      return;
+    }
+    const meta = Object.fromEntries([...data].map(([key, value]) => [key, value.trim()]));
+    meta.assigned = data.has('assigned');
+    meta.confirmed = data.has('confirmed');
+    const updated = { ...reading, meta };
+    try {
+      await saveReading(updated);
+      state.readings = state.readings.map(item => item.id === updated.id ? updated : item);
+      render();
+      if (event.target.dataset.back === 'true' && modalState) showEvidence(modalState.item, modalState.full);
+      else dialog.close();
+      notify('Citation details saved.');
+    } catch (error) {
+      notify('Could not save citation details.');
+    }
+  }
+});
+
+document.addEventListener('click', async event => {
+  const nav = event.target.closest('[data-nav]');
+  if (nav) {
+    event.preventDefault();
+    route(nav.dataset.nav);
+    return;
+  }
+  const trigger = event.target.closest('[data-action]');
+  if (!trigger) return;
+  const { action, id, key, collection, style, format } = trigger.dataset;
+  switch (action) {
+    case 'menu': state.menu = !state.menu; render(); break;
+    case 'brief': showBrief(); break;
+    case 'example':
+      state.prompt = example;
+      persist();
+      render();
+      document.querySelector('#research-prompt')?.focus();
+      break;
+    case 'language': showLanguage(); break;
+    case 'stop': outlineController?.abort(); break;
+    case 'upload-library': route('library'); document.querySelector('#pdf-input')?.click(); break;
+    case 'upload': document.querySelector('#pdf-input')?.click(); break;
+    case 'folder': document.querySelector('#folder-input')?.click(); break;
+    case 'metadata': showMetadata(getReading(id)); break;
+    case 'edit-evidence': showMetadata(getReading(id), true); break;
+    case 'ocr': runOcr(getReading(id)); break;
+    case 'search-view': route('search'); break;
+    case 'close': dialog.close(); break;
+    case 'evidence': {
+      const item = (collection === 'search' ? state.results : validEvidence()).find(item => candidateKey(item) === key);
+      if (item) showEvidence(item);
+      break;
+    }
+    case 'toggle-capture':
+      if (modalState) showEvidence(modalState.item, !modalState.full);
+      break;
+    case 'style':
+      state.citationStyle = style;
+      dialog.querySelectorAll('[data-style]').forEach(button => {
+        const active = style === button.dataset.style;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', active);
+      });
+      dialog.querySelector('#citation-formats').innerHTML = citationMarkup();
+      iconize(dialog);
+      persist();
+      break;
+    case 'copy': {
+      const selected = modalFormats.find(item => item.label === format);
+      try {
+        await navigator.clipboard.writeText(citationText(selected));
+        notify('Citation copied.');
+      } catch (error) {
+        notify('Clipboard access is unavailable. You can select and copy the citation text.');
+      }
+      break;
+    }
+    case 'save-image':
+      if (captureURL) download(captureURL, 'margin-pdf-page-' + modalState.item.page + '.png');
+      break;
+    case 'open-pdf': {
+      if (!modalState) break;
+      const reading = getReading(modalState.item.readingId);
+      const url = URL.createObjectURL(reading.blob);
+      window.open(url + '#page=' + modalState.item.page, '_blank', 'noopener');
+      setTimeout(() => URL.revokeObjectURL(url), 120000);
+      break;
+    }
+    case 'remove': {
+      const reading = getReading(id);
+      if (!reading) break;
+      showModal('Remove this reading?', 'READING LIBRARY', `<div class="dialog-form"><p>${escape(readingTitle(reading))} will be removed from this browser’s library and from its outline citations.</p>
+        <div class="dialog-actions">${button('Cancel', null, 'metadata', 'secondary', 'data-id="' + escape(id) + '"')}
+        ${button('Remove reading', 'trash-2', 'confirm-remove', 'danger', 'data-id="' + escape(id) + '"')}</div></div>`);
+      break;
+    }
+    case 'confirm-remove':
+      try {
+        await removeReading(id);
+        state.readings = state.readings.filter(item => item.id !== id);
+        state.results = state.results.filter(item => item.readingId !== id);
+        dialog.close();
+        render();
+        notify('Reading removed.');
+      } catch (error) { notify('Could not remove the reading.'); }
+      break;
+    case 'export': exportOutline(); break;
+  }
+});
+
+window.addEventListener('popstate', () => {
+  const target = location.hash.slice(1);
+  state.view = views.some(([id]) => id === target) ? target : 'workspace';
+  render();
+});
+
+render();
+allReadings().then(readings => {
+  state.readings = readings.sort((a, b) => a.created - b.created);
+}).catch(() => notify('Browser storage is unavailable. Readings could not be loaded.')).finally(() => {
+  state.loaded = true;
+  render();
+});
