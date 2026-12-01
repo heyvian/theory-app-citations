@@ -1,4 +1,4 @@
-const stop = new Set(('about according across after again also among and another are around as ask be because been before being both but by can could did do does done each either enough etc for from had has have her here how i if in into is it its may me might more most much my of on one or other our out over quite same several she should so some such than that the their them then there these they this those through to too under until use very was we were what when where whether which while who why will with would you your essay research question thesis argument architecture architectural design project theory framework should ideas want think explore explain discuss looking different example').split(' '));
+const stop = new Set(('about according across after again also among an and another are around as ask be because been before being both but by can could describe did do does done each either enough etc for from had has have her here how i if in into is it its like may me might more most much my of on one or other our out over quite same several she should so some such than that the their them then there these they this those through to too under until use very was we were what when where whether which while who why will with would you your essay research question thesis argument architecture architectural design project theory framework should ideas want think explore explain discuss looking different example').split(' '));
 const conceptGroups = [
   ['reuse', 'retrofit', 'adaptation', 'retention', 'repair', 'existing', 'demolition', 'conservation', 'preservation'],
   ['carbon', 'climate', 'emissions', 'energy', 'ecology', 'resource', 'sustainability', 'waste', 'extraction'],
@@ -128,6 +128,17 @@ function chooseSessions(pool, sessionByReading, workByReading) {
 export function generateOutline(query, readings, semantic = []) {
   const focus = cleanQuery(query);
   const { terms, related } = concepts(focus);
+  const rawTerms = new Set(words(focus, false).map(word => word.raw));
+  const focusTitle = focus.toLocaleLowerCase();
+  const namedReadings = new Set(readings.filter(reading => {
+    const title = reading.meta.title?.toLocaleLowerCase();
+    if (title && title.length >= 12 && focusTitle.includes(title)) return true;
+    return (reading.meta.authors || '').split(';').some(author => {
+      const name = author.trim().split(',')[0];
+      const surname = name.split(/\s+/).at(-1).toLocaleLowerCase();
+      return surname.length > 3 && rawTerms.has(surname);
+    });
+  }).map(reading => reading.id));
   const docFrequency = new Map();
   const corpus = readings.map(reading => {
     const keys = new Set(reading.pages.flatMap(page => page.lines.flatMap(line => words(line.text).map(word => word.key))));
@@ -183,7 +194,9 @@ export function generateOutline(query, readings, semantic = []) {
       semantic: true,
     });
   }
-  const evidencePool = [...combined.values()];
+  const evidencePool = [...combined.values()].map(candidate => namedReadings.has(candidate.readingId)
+    ? { ...candidate, score: candidate.score + 7 }
+    : candidate);
   const sessionByReading = new Map(readings.map(reading => [reading.id, reading.meta.assigned && reading.meta.session ? reading.meta.session.trim().toLowerCase() : '']));
   const workByReading = new Map(readings.map(reading => [reading.id, reading.meta.courseReadingKey || reading.id]));
   const chosenSessions = chooseSessions(evidencePool, sessionByReading, workByReading);

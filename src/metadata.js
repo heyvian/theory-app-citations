@@ -1,14 +1,18 @@
 const normalize = value => String(value ?? '').replace(/\s+/g, ' ').trim();
 
 export function coverMetadata(pages) {
-  const lines = pages[0]?.lines.map(line => line.text) || [];
+  const lines = pages[0]?.lines.slice()
+    .sort((a, b) => a.top - b.top || a.left - b.left)
+    .map(line => line.text) || [];
   const position = lines.findIndex(line => /^Author\(s\):/i.test(line));
   const header = lines.slice(0, 18).join(' ');
   if (position < 1 || !/\bSource:\s*\S/i.test(header)) return null;
 
   const authors = normalize(header.match(/Author\(s\):\s*(.+?)\s+Source:/i)?.[1]);
   const source = normalize(header.match(/\bSource:\s*(.+?)(?=\s+(?:Published by:|Stable URL:|Accessed:)|$)/i)?.[1]);
-  const title = normalize(lines.slice(0, position).join(' '));
+  const title = normalize(lines.slice(0, position).filter(line =>
+    !/^(?:https?:\/\/|JSTOR\s*$)|collaborating with JSTOR/i.test(line),
+  ).join(' '));
   if (!title || !authors || !source || title.length > 310) return null;
 
   const afterTitle = source.search(/,\s*(?=(?:vol\.|no\.|spring\b|summer\b|fall\b|winter\b|\d{4}\b|\())/i);
