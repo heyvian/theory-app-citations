@@ -1,4 +1,5 @@
 import { env, pipeline } from '@huggingface/transformers';
+import { fetchCourseAsset } from './course-assets.js';
 
 env.allowLocalModels = false;
 env.backends.onnx.wasm.numThreads = 1;
@@ -7,12 +8,10 @@ let model;
 const cache = new Map();
 const courseIndexes = new Map();
 
-async function courseIndex(path) {
+async function courseIndex(path, key) {
   if (!path) return [];
   if (!courseIndexes.has(path)) {
-    const pending = fetch(path).then(async response => {
-      if (!response.ok) throw new Error('Could not open the prebuilt semantic index.');
-      const data = await response.json();
+    const pending = fetchCourseAsset(path, key).then(data => {
       if (data.version !== 1 || !Array.isArray(data.index)) throw new Error('Invalid prebuilt semantic index.');
       return data.index.map(([readingId, page, start, end, encoded, scale]) => [
         readingId, page, start, end, Int8Array.from(atob(encoded), byte => byte.charCodeAt(0)), scale,
@@ -31,10 +30,10 @@ async function embed(extractor, passages) {
   return result.tolist();
 }
 
-self.onmessage = async ({ data: { queries, passages, indexURL } }) => {
+self.onmessage = async ({ data: { queries, passages, indexURL, courseKey } }) => {
   try {
     model ??= pipeline('feature-extraction', 'Xenova/bge-small-en-v1.5', { dtype: 'q8', device: 'wasm' });
-    const [extractor, prebuiltIndex] = await Promise.all([model, courseIndex(indexURL)]);
+    const [extractor, prebuiltIndex] = await Promise.all([model, courseIndex(indexURL, courseKey)]);
     const queryVectors = await embed(extractor, queries.map(query =>
       'Represent this sentence for searching relevant passages: ' + query));
     const similarities = (vector, scale = 1) => queryVectors.map(queryVector =>

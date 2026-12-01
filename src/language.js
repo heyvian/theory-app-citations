@@ -1,11 +1,12 @@
 import { candidateKey, retrievalPool, passageText, interpretPrompt, outlineCoverage } from './outline.js';
-import { courseIndexURL } from './course.js';
+import { courseIndexAccess } from './course.js';
 
 let searchWorker;
 let localEngine;
 
 export async function rankByMeaning(query, readings, progress, signal) {
   const plan = interpretPrompt(query);
+  const { url: courseIndexURL, key: courseKey } = courseIndexAccess();
   const passages = retrievalPool(query, readings.filter(reading => !reading.course || !courseIndexURL)).map(passage => ({
     ...passage,
     key: candidateKey(passage) + ':' + passage.text.length,
@@ -35,7 +36,7 @@ export async function rankByMeaning(query, readings, progress, signal) {
     };
     worker.onerror = event => finish(reject, new Error(event.message || 'The semantic model was unavailable.'));
     progress('Comparing the different parts of your prompt with the readings…');
-    worker.postMessage({ queries: plan.searches, passages: passages.map(({ key, text }) => ({ key, text })), indexURL: courseIndexURL });
+    worker.postMessage({ queries: plan.searches, passages: passages.map(({ key, text }) => ({ key, text })), indexURL: courseIndexURL, courseKey });
   });
   const library = new Map(readings.map(reading => [reading.id, reading]));
   const uploadedMatches = passages.map(passage => ({ ...passage, similarities: scores.get(passage.key) }));

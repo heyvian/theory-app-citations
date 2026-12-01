@@ -11,7 +11,7 @@ import {
 import { allReadings, saveReading, removeReading, loadDraft, saveDraft } from './store.js';
 import { citationFormats, citationText, missingFields } from './citations.js';
 import { readDriveList, downloadDrivePdf } from './drive.js';
-import { courseCatalogURL, loadCourseReadings, saveCourseMetadata } from './course.js';
+import { courseCatalogURL, loadCourseReadings, saveCourseMetadata, CourseUnlockError } from './course.js';
 import { generateOutline, cleanQuery, candidateKey, outlineCoverage, searchPassages, searchHighlights } from './outline.js';
 
 const icons = { LayoutPanelTop, LibraryBig, Quote, Search, FileText,
@@ -33,7 +33,7 @@ const state = {
   view: views.some(([id]) => id === urlView) ? urlView : 'workspace',
   readings: [], prompt: initial.prompt || '', outline: initial.outline || null,
   language: initial.language || 'synthesis', citationStyle: initial.citationStyle || 'Chicago 17',
-  loaded: false, courseError: '', menu: false, search: '', results: [], busy: '', working: false, uploading: false,
+  loaded: false, courseLocked: false, courseError: '', menu: false, search: '', results: [], busy: '', working: false, uploading: false,
 };
 const example = 'How should architects balance the reuse of existing buildings with the need for new public access? I want to test whether keeping a building’s existing structure can guide the design of a civic library.';
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
@@ -256,8 +256,8 @@ function library() {
   return `
     ${intro('SOURCE MATERIAL', 'Reading library', introCopy)}
     ${courseCatalogURL ? `<section class="course-library">
-      <div class="section-heading"><div><h2>Course readings</h2><p>${state.courseError ? 'Course library unavailable' : !state.loaded ? 'Opening the preloaded course library…' : builtIn.length + ' preloaded PDFs'}</p></div></div>
-      ${state.courseError ? '<p class="callout">' + escape(state.courseError) + ' Try reloading this page.</p>' :
+      <div class="section-heading"><div><h2>Course readings</h2><p>${state.courseLocked ? 'Course library locked' : state.courseError ? 'Course library unavailable' : !state.loaded ? 'Opening the preloaded course library…' : builtIn.length + ' preloaded PDFs'}</p></div></div>
+      ${state.courseError ? '<p class="callout">' + escape(state.courseError) + (state.courseLocked ? '</p>' : ' Try reloading this page.</p>') :
         [...courseGroups.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([session, readings]) => `<details class="course-session panel">
           <summary><span>${escape(session)}</span><span class="session-count">${readings.length} PDFs</span></summary>
           <div class="reading-rows">${readings.map(readingRow).join('')}</div>
@@ -555,7 +555,7 @@ async function buildOutline() {
     return notify('Enter a research question, thesis, or idea before generating an outline.');
   }
   if (!state.readings.some(reading => reading.pages.some(page => page.characterCount >= 36))) {
-    return notify('Add a searchable course PDF or run OCR on a scanned reading first.');
+    return notify(state.courseLocked ? state.courseError : 'Add a searchable course PDF or run OCR on a scanned reading first.');
   }
   const readings = [...state.readings];
   const language = state.language;
@@ -850,7 +850,8 @@ Promise.allSettled([loadCourseReadings(), allReadings()]).then(([course, local])
   const uploads = local.status === 'fulfilled' ? local.value.sort((a, b) => a.created - b.created) : [];
   if (course.status === 'rejected') {
     state.courseError = course.reason.message || 'Could not open the course library.';
-    notify(state.courseError);
+    state.courseLocked = course.reason instanceof CourseUnlockError;
+    if (!state.courseLocked) notify(state.courseError);
   }
   if (local.status === 'rejected') notify('Browser storage is unavailable. Local uploads could not be loaded.');
   const byId = new Map(uploads.map(item => [item.id, item]));

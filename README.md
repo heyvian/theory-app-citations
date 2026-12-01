@@ -15,4 +15,4 @@ Run `npm ci --ignore-scripts` and `npm run dev`. Run `npm run build` for the sta
 
 GitHub Pages serves the compiled app from `main/docs`. Run `npm run build:pages` and commit the refreshed `docs/` directory when publishing an update there.
 
-An owner-private deployment can preload a course library by setting the `margin-course-library` meta tag to a same-origin catalog. The catalog and its matching semantic index are kept outside the public GitHub Pages build. Additional PDFs use the standard upload flow.
+The GitHub Pages app includes an encrypted course catalog and semantic index. An unlock link uses the format `#course-key=<key>`. Margin removes the fragment from the address bar and remembers a validated key in that browser. Keep the key and unencrypted indexes outside the Git repository. To update the course data, run `node scripts/seal-course-library.mjs <private index directory> <existing key file>` and rebuild Pages. Additional PDFs use the standard upload flow.
