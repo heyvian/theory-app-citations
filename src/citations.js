@@ -65,7 +65,7 @@ function link(meta, doiPrefix = 'https://doi.org/') {
 export function missingFields(meta) {
   const required = [['authors', 'author'], ['title', 'title'], ['year', 'year']];
   if (meta.kind === 'article') required.push(['container', 'journal'], ['publicationPages', 'article pages']);
-  if (meta.kind === 'chapter') required.push(['container', 'book title'], ['editors', 'editor'], ['publicationPages', 'chapter pages']);
+  if (meta.kind === 'chapter') required.push(['container', 'book title'], ['publicationPages', 'chapter pages']);
   if (meta.kind !== 'article') required.push(['publisher', 'publisher'], ['place', 'publication place']);
   return required.filter(([key]) => !trim(meta[key])).map(([, label]) => label);
 }
@@ -102,6 +102,7 @@ export function citationFormats(meta, locator) {
   const issue = trim(meta.issue);
   const volIssue = join([volume, issue && 'no. ' + issue]);
   const year = yearOr(meta, 'n.d.');
+  const issueDate = noun(meta.issueDate) || year;
   const placePublisher = place && publisher ? place + ': ' + publisher : place || publisher;
   const publication = join([placePublisher, year]);
   const footTitle = isBook ? italic(title) : quoted(title + ',');
@@ -114,7 +115,7 @@ export function citationFormats(meta, locator) {
 
   if (isArticle) {
     const journal = container ? italic(container) : null;
-    const journalNote = (volIssue ? (volume ? ' ' : ', ') + volIssue : '') + ' (' + year + ')';
+    const journalNote = (volIssue ? (volume ? ' ' : ', ') + volIssue : '') + ' (' + issueDate + ')';
     first = segments(author && author + ', ', footTitle, translatorNote, ' ', journal, journalNote, page && ': ' + page, url && ', ' + url, '.');
     bibliography = segments(authorBib && authorBib + '. ', bibliographyTitle, translatorBib, ' ', journal, journalNote, pages && ': ' + pages, '.', url && ' ' + url + '.');
     apa = segments(authorApa && authorApa + ' ', '(' + year + '). ', apaTitle + '. ', journal, volume && ', ', italic(volume), issue && '(' + issue + ')', pages && ', ' + pages, '.', url && ' ' + url);

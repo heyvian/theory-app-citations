@@ -251,3 +251,10 @@ input[type='checkbox'], input[type='radio'] { accent-color: #645489; width: 15px
   .dialog-form, .evidence-body, .brief-body { padding-inline: 13px; }
   .dialog-head { padding-inline: 13px; }
 }
+.course-library { margin-bottom: 26px; }
+.course-session { margin-bottom: 7px; }
+.course-session summary { cursor: pointer; padding: 12px 14px; font-size: .92rem; font-weight: 690; }
+.course-session summary > span:first-of-type { margin-left: 5px; }
+.course-session summary .session-count { float: right; color: var(--muted); font-weight: 520; font-size: .81rem; }
+.course-session[open] summary { border-bottom: 1px solid var(--line); }
+.uploaded-readings { margin-top: 13px; }

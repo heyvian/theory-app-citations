@@ -43,7 +43,11 @@ function concepts(query) {
   return { terms, related };
 }
 
-function lineWindows(page) {
+export function passageText(page, start, end) {
+  return page.lines.slice(start, end + 1).map(line => line.text).join(' ').replace(/(\p{L})[-\u00AD]\s+(?=\p{Ll})/gu, '$1');
+}
+
+export function lineWindows(page) {
   if (page.frontMatter) return [];
   const windows = [];
   const consecutive = (a, b) => b.top >= a.top - 0.002 && b.top - a.bottom < 0.038 &&
@@ -57,7 +61,7 @@ function lineWindows(page) {
       if (!consecutive(lines.at(-1), next) || next.bottom > 0.965) break;
       lines.push(next);
     }
-    const text = lines.map(line => line.text).join(' ').replace(/(\p{L})[-\u00AD]\s+(?=\p{Ll})/gu, '$1');
+    const text = passageText(page, start, start + lines.length - 1);
     if (text.length >= 65) windows.push({ start, end: start + lines.length - 1, text });
   }
   return windows;
@@ -104,14 +108,15 @@ const designTests = [
   [/\b(memory|history|heritage|colonial\w*|land|tradition|archive)\b/i, 'Choose one site feature or existing trace. Compare retaining it in place with removing or relocating it, and explain whose use or account of the site each version foregrounds.'],
 ];
 
-function chooseSessions(pool, sessionByReading) {
+function chooseSessions(pool, sessionByReading, workByReading) {
   const scores = new Map();
   for (const candidate of pool) {
     const session = sessionByReading.get(candidate.readingId);
     if (!session) continue;
     if (!scores.has(session)) scores.set(session, new Map());
     const entries = scores.get(session);
-    entries.set(candidate.readingId, Math.max(entries.get(candidate.readingId) || 0, candidate.score));
+    const work = workByReading.get(candidate.readingId);
+    entries.set(work, Math.max(entries.get(work) || 0, candidate.score));
   }
   const ranked = [...scores].map(([session, candidates]) => {
     const weights = [...candidates.values()].sort((a, b) => b - a);
@@ -180,7 +185,8 @@ export function generateOutline(query, readings, semantic = []) {
   }
   const evidencePool = [...combined.values()];
   const sessionByReading = new Map(readings.map(reading => [reading.id, reading.meta.assigned && reading.meta.session ? reading.meta.session.trim().toLowerCase() : '']));
-  const chosenSessions = chooseSessions(evidencePool, sessionByReading);
+  const workByReading = new Map(readings.map(reading => [reading.id, reading.meta.courseReadingKey || reading.id]));
+  const chosenSessions = chooseSessions(evidencePool, sessionByReading, workByReading);
   const assignedSessions = new Set();
   const usedReadings = new Set();
   const usedEvidence = new Set();
@@ -190,23 +196,24 @@ export function generateOutline(query, readings, semantic = []) {
       const ranked = evidencePool.map(candidate => {
         const key = candidateKey(candidate);
         const session = sessionByReading.get(candidate.readingId);
+        const work = workByReading.get(candidate.readingId);
         const sessionBonus = session && !assignedSessions.has(session) && assignedSessions.size < 3 ? 1.5 : 0;
         const score = candidate.score + candidate.cues[section] * 1.2 + sessionBonus;
-        return { candidate, key, session, score };
-      }).filter(({ candidate, key, session }) => !usedEvidence.has(key) &&
-        (!usedReadings.has(candidate.readingId) || position === 0) &&
+        return { candidate, key, session, work, score };
+      }).filter(({ candidate, key, session, work }) => !usedEvidence.has(key) &&
+        (!usedReadings.has(work) || position === 0) &&
         !bySection.flat().some(item => item.readingId === candidate.readingId && item.page === candidate.page &&
           item.start <= candidate.end && candidate.start <= item.end) &&
-        !container.some(item => item.readingId === candidate.readingId) &&
+        !container.some(item => workByReading.get(item.readingId) === work) &&
         (!session || chosenSessions.has(session)));
       ranked.sort((a, b) =>
-        Number(usedReadings.has(a.candidate.readingId)) - Number(usedReadings.has(b.candidate.readingId)) ||
+        Number(usedReadings.has(a.work)) - Number(usedReadings.has(b.work)) ||
         b.score - a.score,
       );
       const chosen = ranked[0];
       if (!chosen) continue;
       if (chosen.session) assignedSessions.add(chosen.session);
-      usedReadings.add(chosen.candidate.readingId);
+      usedReadings.add(chosen.work);
       usedEvidence.add(chosen.key);
       container.push(chosen.candidate);
     }
@@ -267,7 +274,12 @@ export function outlineCoverage(outline, readings) {
     const name = reading.meta.session?.trim();
     if (name) sessions.set(name.toLowerCase(), name);
   }
-  return { assigned: assigned.length, sessions: [...sessions.values()], total: readingIds.size, untagged: assigned.filter(reading => !reading.meta.session?.trim()).length };
+  return {
+    assigned: new Set(assigned.map(reading => reading.meta.courseReadingKey || reading.id)).size,
+    sessions: [...sessions.values()],
+    total: readingIds.size,
+    untagged: new Set(assigned.filter(reading => !reading.meta.session?.trim()).map(reading => reading.meta.courseReadingKey || reading.id)).size,
+  };
 }
 
 export function searchPassages(query, readings) {

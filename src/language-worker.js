@@ -5,16 +5,36 @@ env.backends.onnx.wasm.numThreads = 1;
 
 let model;
 const cache = new Map();
+const courseIndexes = new Map();
+
+async function courseIndex(path) {
+  if (!path) return [];
+  if (!courseIndexes.has(path)) {
+    const pending = fetch(path).then(async response => {
+      if (!response.ok) throw new Error('Could not open the prebuilt semantic index.');
+      const data = await response.json();
+      if (data.version !== 1 || !Array.isArray(data.index)) throw new Error('Invalid prebuilt semantic index.');
+      return data.index.map(([readingId, page, start, end, encoded, scale]) => [
+        readingId, page, start, end, Int8Array.from(atob(encoded), byte => byte.charCodeAt(0)), scale,
+      ]);
+    }).catch(error => {
+      courseIndexes.delete(path);
+      throw error;
+    });
+    courseIndexes.set(path, pending);
+  }
+  return courseIndexes.get(path);
+}
 
 async function embed(extractor, passages) {
   const result = await extractor(passages, { pooling: 'cls', normalize: true });
   return result.tolist();
 }
 
-self.onmessage = async ({ data: { query, passages } }) => {
+self.onmessage = async ({ data: { query, passages, indexURL } }) => {
   try {
     model ??= pipeline('feature-extraction', 'Xenova/bge-small-en-v1.5', { dtype: 'q8', device: 'wasm' });
-    const extractor = await model;
+    const [extractor, prebuiltIndex] = await Promise.all([model, courseIndex(indexURL)]);
     const [queryVector] = await embed(extractor, ['Represent this sentence for searching relevant passages: ' + query]);
     const remaining = passages.filter(passage => !cache.has(passage.key));
     for (let index = 0; index < remaining.length; index += 12) {
@@ -28,7 +48,11 @@ self.onmessage = async ({ data: { query, passages } }) => {
       const score = vector.reduce((sum, value, index) => sum + value * queryVector[index], 0);
       return [passage.key, score];
     });
-    self.postMessage({ scores });
+    const courseScores = prebuiltIndex.map(([readingId, page, start, end, vector, scale]) => {
+      const score = vector.reduce((sum, value, index) => sum + value * queryVector[index], 0) * scale;
+      return { readingId, page, start, end, score };
+    }).sort((a, b) => b.score - a.score).slice(0, 100);
+    self.postMessage({ scores, courseScores });
   } catch (error) {
     model = undefined;
     self.postMessage({ error: error.message });

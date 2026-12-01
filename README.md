@@ -14,3 +14,5 @@ PDFs, drafts, evidence images, and model inputs stay in the browser. OCR depende
 Run `npm ci --ignore-scripts` and `npm run dev`. Run `npm run build` for the static site in `dist/`. The ignored install scripts are for Node-side components that the browser build does not use.
 
 GitHub Pages serves the compiled app from `main/docs`. Run `npm run build:pages` and commit the refreshed `docs/` directory when publishing an update there.
+
+An owner-private deployment can preload a course library by setting the `margin-course-library` meta tag to a same-origin catalog. The catalog and its matching semantic index are kept outside the public GitHub Pages build. Additional PDFs use the standard upload flow.

@@ -1,15 +1,16 @@
-import { candidateKey, retrievalPool } from './outline.js';
+import { candidateKey, retrievalPool, passageText } from './outline.js';
+import { courseIndexURL } from './course.js';
 
 let searchWorker;
 let localEngine;
 
 export async function rankByMeaning(query, readings, progress, signal) {
-  const passages = retrievalPool(query, readings).map(passage => ({
+  const passages = retrievalPool(query, readings.filter(reading => !reading.course || !courseIndexURL)).map(passage => ({
     ...passage,
     key: candidateKey(passage) + ':' + passage.text.length,
   }));
-  if (!passages.length) return [];
-  const scores = await new Promise((resolve, reject) => {
+  if (!passages.length && !courseIndexURL) return [];
+  const { scores, courseScores } = await new Promise((resolve, reject) => {
     const worker = searchWorker ??= new Worker(new URL('./language-worker.js', import.meta.url), { type: 'module' });
     const abort = () => {
       worker.terminate();
@@ -29,13 +30,20 @@ export async function rankByMeaning(query, readings, progress, signal) {
     worker.onmessage = ({ data }) => {
       if (data.progress) progress('Comparing passages ' + data.progress + ' of ' + data.total + '…');
       if (data.error) finish(reject, new Error(data.error));
-      if (data.scores) finish(resolve, new Map(data.scores));
+      if (data.scores) finish(resolve, { scores: new Map(data.scores), courseScores: data.courseScores });
     };
     worker.onerror = event => finish(reject, new Error(event.message || 'The semantic model was unavailable.'));
     progress('Loading the semantic search model…');
-    worker.postMessage({ query, passages: passages.map(({ key, text }) => ({ key, text })) });
+    worker.postMessage({ query, passages: passages.map(({ key, text }) => ({ key, text })), indexURL: courseIndexURL });
   });
-  const sorted = passages.map(passage => ({ ...passage, similarity: scores.get(passage.key) })).sort((a, b) => b.similarity - a.similarity);
+  const library = new Map(readings.map(reading => [reading.id, reading]));
+  const uploadedMatches = passages.map(passage => ({ ...passage, similarity: scores.get(passage.key) }));
+  const courseMatches = courseScores.flatMap(({ readingId, page, start, end, score }) => {
+    const sourcePage = library.get(readingId)?.pages[page - 1];
+    if (!sourcePage || end >= sourcePage.lines.length) return [];
+    return [{ readingId, page, start, end, text: passageText(sourcePage, start, end), similarity: score, lexical: 0 }];
+  });
+  const sorted = [...uploadedMatches, ...courseMatches].sort((a, b) => b.similarity - a.similarity);
   const cutoff = Math.max(0.54, (sorted[0]?.similarity || 0) - 0.13);
   return sorted.filter(item => item.similarity >= cutoff).slice(0, 70);
 }

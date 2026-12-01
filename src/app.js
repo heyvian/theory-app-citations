@@ -11,6 +11,7 @@ import {
 import { allReadings, saveReading, removeReading, loadDraft, saveDraft } from './store.js';
 import { citationFormats, citationText, missingFields } from './citations.js';
 import { readDriveList, downloadDrivePdf } from './drive.js';
+import { courseCatalogURL, loadCourseReadings, saveCourseMetadata } from './course.js';
 import { generateOutline, cleanQuery, candidateKey, outlineCoverage, searchPassages } from './outline.js';
 
 const icons = { LayoutPanelTop, LibraryBig, Quote, Search, FileText,
@@ -32,7 +33,7 @@ const state = {
   view: views.some(([id]) => id === urlView) ? urlView : 'workspace',
   readings: [], prompt: initial.prompt || '', outline: initial.outline || null,
   language: initial.language || 'synthesis', citationStyle: initial.citationStyle || 'Chicago 17',
-  loaded: false, menu: false, search: '', results: [], busy: '', working: false, uploading: false,
+  loaded: false, courseError: '', menu: false, search: '', results: [], busy: '', working: false, uploading: false,
 };
 const example = 'How should architects balance the reuse of existing buildings with the need for new public access? I want to test whether keeping a building’s existing structure can guide the design of a civic library.';
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
@@ -41,7 +42,8 @@ const svg = name => '<i data-lucide="' + name + '" aria-hidden="true"></i>';
 const getPdf = () => import('./pdf.js');
 const getReading = id => state.readings.find(reading => reading.id === id);
 const validEvidence = () => state.outline?.sections.flatMap(section => section.evidence).filter(item => getReading(item.readingId)) || [];
-const readingTitle = reading => reading.meta.title || reading.fileName;
+const readingTitle = reading => reading.meta.readingLabel || reading.meta.title || reading.fileName;
+const courseReadings = () => state.readings.filter(reading => reading.course);
 const formatNumber = value => String(value).padStart(2, '0');
 let captureURL;
 let modalFormats = [];
@@ -127,7 +129,7 @@ function render() {
 function workspace() {
   const indexed = state.readings.filter(reading => reading.pages.some(page => page.characterCount >= 36));
   const assignment = outlineCoverage(state.outline, state.readings);
-  const count = state.outline ? assignment.assigned : indexed.filter(reading => reading.meta.assigned).length;
+  const count = state.outline ? assignment.assigned : new Set(indexed.filter(reading => reading.meta.assigned).map(reading => reading.meta.courseReadingKey || reading.id)).size;
   const sessionCount = state.outline ? assignment.sessions.length : new Set(indexed.filter(reading => reading.meta.assigned && reading.meta.session).map(reading => reading.meta.session.trim().toLowerCase())).size;
   return `
     <section class="hero">
@@ -158,18 +160,18 @@ function workspace() {
       <section class="panel readiness">
         <header class="panel-header"><div class="section-icon violet">${svg('layers-3')}</div><div><h2>${state.outline ? 'Outline coverage' : 'Assignment targets'}</h2><p>ARCH 602 requirements</p></div></header>
         <div class="targets">
-          <div class="target">${svg(count >= 8 ? 'check-circle-2' : 'book-open')}<div><strong>Assigned readings</strong><span>${state.outline ? 'Cited in this outline' : 'Indexed in your library'}</span></div><b>${count} / 8</b></div>
+          <div class="target">${svg(count >= 8 ? 'check-circle-2' : 'book-open')}<div><strong>Assigned readings</strong><span>${state.outline ? 'Cited in this outline' : courseCatalogURL && !state.loaded ? 'Opening the course library…' : 'Indexed in your library'}</span></div><b>${count} / 8</b></div>
           <div class="target">${svg(sessionCount === 3 ? 'check-circle-2' : 'layers-3')}<div><strong>Course sessions</strong><span>${state.outline ? 'Represented in this outline' : 'Tag readings by session'}</span></div><b>${sessionCount} / 3</b></div>
           <div class="target">${svg('quote')}<div><strong>Citation style</strong><span>Notes and Bibliography</span></div><b>Chicago 17</b></div>
         </div>
-        ${button('Add readings', 'plus', 'upload-library', 'light')}
+        ${courseCatalogURL ? button('Browse readings', 'book-open', 'library-view', 'light') : button('Add readings', 'plus', 'upload-library', 'light')}
       </section>
     </div>
     <section id="outline-area" class="outline-area" aria-labelledby="outline-title">
       <header class="section-heading"><div><h2 id="outline-title">Essay outline</h2><p>Build from theory to a concrete design decision.</p></div>
         ${state.outline ? button('Export outline', 'download', 'export') : ''}
       </header>
-      ${state.outline ? outlineMarkup() : empty('file-text', 'Your outline will appear here', 'Add course readings and a research prompt to generate a section-by-section plan with linked evidence.')}
+      ${state.outline ? outlineMarkup() : empty('file-text', 'Your outline will appear here', courseCatalogURL ? 'Enter a research prompt to build a plan with evidence from the course readings.' : 'Add course readings and a research prompt to generate a section-by-section plan with linked evidence.')}
     </section>`;
 }
 
@@ -218,36 +220,50 @@ function intro(kicker, title, copy, action = '') {
 }
 
 function library() {
-  const scanned = state.readings.filter(reading => reading.pages.some(page => page.characterCount < 36 && !page.ocr)).length;
+  const builtIn = courseReadings();
+  const uploads = state.readings.filter(reading => !reading.course);
+  const scanned = uploads.filter(reading => reading.pages.some(page => page.characterCount < 36 && !page.ocr)).length;
+  const courseGroups = Map.groupBy(builtIn, reading => reading.meta.session || 'Other course readings');
+  const introCopy = courseCatalogURL
+    ? 'Course readings are already indexed. Add other sources to search them alongside the course library.'
+    : 'Add your assigned readings, confirm their publication details, and organize them by course session.';
   return `
-    ${intro('SOURCE MATERIAL', 'Reading library', 'Add your assigned readings, confirm their publication details, and organize them by course session.')}
-    <div id="dropzone" class="dropzone">
-      <div class="empty-icon">${svg('upload')}</div>
-      <strong>Drop your course PDFs here</strong><p>Text PDFs are indexed immediately. Image-only pages can be processed with OCR.</p>
-      <div class="upload-actions">${button('Choose PDFs', 'plus', 'upload', 'primary', state.uploading ? 'disabled' : '')}
-      ${button('Choose a folder', 'folder-open', 'folder', 'secondary', state.uploading ? 'disabled' : '')}
-      ${button('Import Drive list', 'download', 'drive-import', 'secondary', state.uploading ? 'disabled' : '')}</div>
-      <input id="drive-input" type="file" accept="application/json,.json" hidden>
-      <input id="pdf-input" type="file" accept="application/pdf,.pdf" multiple hidden>
-      <input id="folder-input" type="file" webkitdirectory multiple hidden>
-      <p id="upload-status" class="inline-status" role="status" ${state.busy && state.uploading ? '' : 'hidden'}>${escape(state.busy)}</p>
-    </div>
-    <section class="library-list"><div class="section-heading"><div><h2>Your readings</h2><p>${state.readings.length} ${state.readings.length === 1 ? 'document' : 'documents'} in this browser</p></div>
+    ${intro('SOURCE MATERIAL', 'Reading library', introCopy)}
+    ${courseCatalogURL ? `<section class="course-library">
+      <div class="section-heading"><div><h2>Course readings</h2><p>${state.courseError ? 'Course library unavailable' : !state.loaded ? 'Opening the preloaded course library…' : builtIn.length + ' preloaded PDFs'}</p></div></div>
+      ${state.courseError ? '<p class="callout">' + escape(state.courseError) + ' Try reloading this page.</p>' :
+        [...courseGroups.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([session, readings]) => `<details class="course-session panel">
+          <summary><span>${escape(session)}</span><span class="session-count">${readings.length} PDFs</span></summary>
+          <div class="reading-rows">${readings.map(readingRow).join('')}</div>
+        </details>`).join('')}
+    </section>` : ''}
+    <section class="library-list"><div class="section-heading"><div><h2>${courseCatalogURL ? 'Additional readings' : 'Your readings'}</h2>
+      <p>${uploads.length} ${uploads.length === 1 ? 'upload' : 'uploads'} in this browser</p></div>
       ${scanned ? button('Run OCR on scans', 'scan-text', 'ocr-all', 'secondary', state.uploading ? 'disabled' : '') : ''}</div>
-      ${state.readings.length ? '<div class="panel reading-rows">' + state.readings.map(readingRow).join('') + '</div>' :
-        empty('library-big', state.loaded ? 'Your library is empty' : 'Opening your library…', state.loaded ? 'Upload PDFs to start building a source library for your outline.' : 'Reading documents saved on this device.')}
+      <div id="dropzone" class="dropzone">
+        <div class="empty-icon">${svg('upload')}</div>
+        <strong>${courseCatalogURL ? 'Add another source' : 'Drop your course PDFs here'}</strong><p>Text PDFs are indexed immediately. Image-only pages can be processed with OCR.</p>
+        <div class="upload-actions">${button('Choose PDFs', 'plus', 'upload', 'primary', state.uploading ? 'disabled' : '')}
+        ${button('Choose a folder', 'folder-open', 'folder', 'secondary', state.uploading ? 'disabled' : '')}
+        ${!courseCatalogURL ? button('Import Drive list', 'download', 'drive-import', 'secondary', state.uploading ? 'disabled' : '') : ''}</div>
+        <input id="drive-input" type="file" accept="application/json,.json" hidden>
+        <input id="pdf-input" type="file" accept="application/pdf,.pdf" multiple hidden>
+        <input id="folder-input" type="file" webkitdirectory multiple hidden>
+        <p id="upload-status" class="inline-status" role="status" ${state.busy && state.uploading ? '' : 'hidden'}>${escape(state.busy)}</p>
+      </div>
+      ${uploads.length ? '<div class="panel reading-rows uploaded-readings">' + uploads.map(readingRow).join('') + '</div>' : ''}
     </section>`;
 }
 
 function readingRow(reading) {
-  const scan = reading.pages.filter(page => page.characterCount < 36 && !page.ocr).length;
+  const scan = reading.course ? 0 : reading.pages.filter(page => page.characterCount < 36 && !page.ocr).length;
   const missing = missingFields(reading.meta);
   return `<article class="reading-row">
     <span class="section-icon violet">${svg('file-text')}</span>
     <div class="reading-description"><h3>${escape(readingTitle(reading))}</h3>
       <p>${escape([reading.meta.authors, reading.meta.year, reading.meta.session].filter(Boolean).join(' · ') || reading.fileName)}</p>
       <div class="tags"><span>${reading.pages.length} PDF ${reading.pages.length === 1 ? 'page' : 'pages'}</span>
-      <span>${reading.meta.assigned ? 'Assigned' : 'Outside source'}</span>
+      <span>${reading.meta.assigned ? 'Assigned' : reading.course ? 'Optional course reading' : 'Additional source'}</span>
       ${scan ? '<span class="tag-warn">' + scan + ' to scan</span>' : ''}
       ${!reading.meta.confirmed || missing.length ? '<span class="tag-warn">Check citation details</span>' : ''}</div>
     </div>
@@ -260,7 +276,7 @@ function readingRow(reading) {
 
 function search() {
   return `
-    ${intro('FIND A PASSAGE', 'Passage search', 'Search the uploaded readings by exact wording or keywords. Open a result to verify it on the original PDF page.')}
+    ${intro('FIND A PASSAGE', 'Passage search', 'Search your readings by exact wording or keywords. Open a result to verify it on the original PDF page.')}
     <form id="search-form" class="panel search-form"><label for="passage-query">Word or phrase</label><div><input id="passage-query" type="search" value="${escape(state.search)}" placeholder="For example, ornament and structure" required><button type="submit" class="button primary">${svg('search')} Search</button></div></form>
     <div class="section-heading space-top"><div><h2>Results</h2>${state.search ? '<p>' + state.results.length + ' matching ' + (state.results.length === 1 ? 'page' : 'pages') + '</p>' : ''}</div></div>
     ${state.results.length ? '<div class="result-list">' + state.results.map(item => evidenceCard(item, 'search')).join('') + '</div>' :
@@ -331,6 +347,7 @@ function showMetadata(reading, fromEvidence = false) {
         ${field(m, 'place', 'Publication city')}
         ${field(m, 'volume', 'Journal volume')}
         ${field(m, 'issue', 'Journal issue')}
+        ${field(m, 'issueDate', 'Issue date', 'Winter 1983')}
         ${field(m, 'publicationPages', 'Chapter or article page range', '24–31')}
         ${field(m, 'edition', 'Edition', '2nd ed.')}
         ${field(m, 'shortTitle', 'Short title for notes')}
@@ -348,7 +365,7 @@ function showMetadata(reading, fromEvidence = false) {
       <label class="checkbox"><input type="checkbox" name="assigned" ${m.assigned ? 'checked' : ''}> Assigned course reading</label>
       <label class="checkbox"><input type="checkbox" name="confirmed" ${m.confirmed ? 'checked' : ''}> I’ve checked these details against the publication</label>
       <div class="dialog-actions spaced">
-        ${button('Remove reading', 'trash-2', 'remove', 'danger-text', 'data-id="' + escape(reading.id) + '"')}
+        ${reading.course ? '' : button('Remove reading', 'trash-2', 'remove', 'danger-text', 'data-id="' + escape(reading.id) + '"')}
         <button type="submit" class="button primary">Save details</button>
       </div>
     </form>`, { wide: true });
@@ -406,7 +423,8 @@ async function showEvidence(item, full = false) {
     target.replaceChildren(image);
     dialog.querySelector('#save-image').disabled = false;
   } catch (error) {
-    if (target === dialog.querySelector('#proof-image')) target.textContent = 'The screenshot could not render. You can open the original PDF.';
+    if (target === dialog.querySelector('#proof-image')) target.textContent = error.message?.startsWith('The PDF changed')
+      ? error.message : 'The screenshot could not render. You can open the original PDF.';
   }
 }
 
@@ -429,6 +447,7 @@ async function fileId(file) {
 
 async function upload(files, drive = false) {
   if (state.uploading) return;
+  if (!state.loaded) return notify('The reading library is opening. Try again in a moment.');
   if (state.working) return notify('Wait for the current outline to finish before importing more readings.');
   const pdfs = [...files].filter(file => /\.pdf$/i.test(file.name) || file.type === 'application/pdf');
   if (!pdfs.length) return notify('Choose one or more PDF files.');
@@ -445,7 +464,7 @@ async function upload(files, drive = false) {
         const id = await fileId(file);
         if (getReading(id)) continue;
         const data = await indexPdf(file, (page, total) => status(file.name + ' · indexing page ' + page + ' of ' + total), entry.metadata);
-        const reading = { ...data, id, created: Date.now() };
+        const reading = { ...data, meta: { ...data.meta, assigned: !courseCatalogURL }, id, created: Date.now() };
         await saveReading(reading);
         state.readings.push(reading);
         added++;
@@ -498,6 +517,7 @@ async function runOcr(readings) {
 
 async function buildOutline() {
   if (state.working) return;
+  if (!state.loaded) return notify('The reading library is still opening.');
   if (state.uploading) return notify('Wait for the reading library to finish updating.');
   const query = cleanQuery(state.prompt);
   if (query.length < 8) {
@@ -577,7 +597,8 @@ function exportOutline() {
         const page = reading.pages.find(page => page.number === item.page);
         const locator = pageLocator(reading, page, passageBounds(page, item.start, item.end));
         const formats = citationFormats(reading.meta, locator);
-        if (!bibliography.has(reading.id)) bibliography.set(reading.id, citationText(formats[2]));
+        const workKey = reading.meta.courseReadingKey || reading.id;
+        if (!bibliography.has(workKey)) bibliography.set(workKey, citationText(formats[2]));
         lines.push('> ' + item.text, '', 'Note: ' + citationText(formats[0]), 'Source: ' + reading.fileName + ', PDF page ' + item.page + ' (' + locator.basis + ').', '');
       }
     }
@@ -654,12 +675,13 @@ dialog.addEventListener('submit', async event => {
       notify('Enter both page numbers, or leave both fields empty.');
       return;
     }
-    const meta = Object.fromEntries([...data].map(([key, value]) => [key, value.trim()]));
+    const meta = { ...reading.meta, ...Object.fromEntries([...data].map(([key, value]) => [key, value.trim()])) };
     meta.assigned = data.has('assigned');
     meta.confirmed = data.has('confirmed');
     const updated = { ...reading, meta };
     try {
-      await saveReading(updated);
+      if (reading.course) saveCourseMetadata(updated);
+      else await saveReading(updated);
       state.readings = state.readings.map(item => item.id === updated.id ? updated : item);
       render();
       if (event.target.dataset.back === 'true' && modalState) showEvidence(modalState.item, modalState.full);
@@ -692,6 +714,7 @@ document.addEventListener('click', async event => {
       break;
     case 'language': showLanguage(); break;
     case 'stop': outlineController?.abort(); break;
+    case 'library-view': route('library'); break;
     case 'upload-library': route('library'); document.querySelector('#pdf-input')?.click(); break;
     case 'upload': document.querySelector('#pdf-input')?.click(); break;
     case 'folder': document.querySelector('#folder-input')?.click(); break;
@@ -699,7 +722,7 @@ document.addEventListener('click', async event => {
     case 'metadata': showMetadata(getReading(id)); break;
     case 'edit-evidence': showMetadata(getReading(id), true); break;
     case 'ocr': if (getReading(id)) runOcr([getReading(id)]); break;
-    case 'ocr-all': runOcr(state.readings.filter(reading => reading.pages.some(page => page.characterCount < 36 && !page.ocr))); break;
+    case 'ocr-all': runOcr(state.readings.filter(reading => !reading.course && reading.pages.some(page => page.characterCount < 36 && !page.ocr))); break;
     case 'search-view': route('search'); break;
     case 'close': dialog.close(); break;
     case 'evidence': {
@@ -745,6 +768,10 @@ document.addEventListener('click', async event => {
     case 'open-pdf': {
       if (!modalState) break;
       const reading = getReading(modalState.item.readingId);
+      if (reading.driveId && !reading.blob) {
+        window.open('https://drive.google.com/file/d/' + encodeURIComponent(reading.driveId) + '/view', '_blank', 'noopener');
+        break;
+      }
       const url = URL.createObjectURL(reading.blob);
       window.open(url + '#page=' + modalState.item.page, '_blank', 'noopener');
       setTimeout(() => URL.revokeObjectURL(url), 120000);
@@ -752,7 +779,7 @@ document.addEventListener('click', async event => {
     }
     case 'remove': {
       const reading = getReading(id);
-      if (!reading) break;
+      if (!reading || reading.course) break;
       showModal('Remove this reading?', 'READING LIBRARY', `<div class="dialog-form"><p>${escape(readingTitle(reading))} will be removed from this browser’s library and from its outline citations.</p>
         <div class="dialog-actions">${button('Cancel', null, 'metadata', 'secondary', 'data-id="' + escape(id) + '"')}
         ${button('Remove reading', 'trash-2', 'confirm-remove', 'danger', 'data-id="' + escape(id) + '"')}</div></div>`);
@@ -779,9 +806,24 @@ window.addEventListener('popstate', () => {
 });
 
 render();
-allReadings().then(readings => {
-  state.readings = readings.sort((a, b) => a.created - b.created);
-}).catch(() => notify('Browser storage is unavailable. Readings could not be loaded.')).finally(() => {
+Promise.allSettled([loadCourseReadings(), allReadings()]).then(([course, local]) => {
+  const builtIn = course.status === 'fulfilled' ? course.value : [];
+  const uploads = local.status === 'fulfilled' ? local.value.sort((a, b) => a.created - b.created) : [];
+  if (course.status === 'rejected') {
+    state.courseError = course.reason.message || 'Could not open the course library.';
+    notify(state.courseError);
+  }
+  if (local.status === 'rejected') notify('Browser storage is unavailable. Local uploads could not be loaded.');
+  const byId = new Map(uploads.map(item => [item.id, item]));
+  const builtInIds = new Set(builtIn.map(item => item.id));
+  state.readings = [...builtIn.map(reading => {
+    const saved = byId.get(reading.id);
+    if (!saved) return reading;
+    const meta = saved.meta.confirmed && !reading.hasOverride ? {
+      ...reading.meta, ...saved.meta, session: saved.meta.session || reading.meta.session,
+    } : reading.meta;
+    return { ...reading, blob: saved.blob, meta };
+  }), ...uploads.filter(reading => !builtInIds.has(reading.id))];
   state.loaded = true;
   render();
 });

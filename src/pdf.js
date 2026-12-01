@@ -2,6 +2,7 @@ import * as pdfjs from 'pdfjs-dist';
 import workerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import ocrWorker from 'tesseract.js/dist/worker.min.js?url';
 import { initialMetadata } from './metadata.js';
+import { downloadDrivePdf } from './drive.js';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerSrc;
 
@@ -233,8 +234,29 @@ export function passageBounds(page, start, end) {
   return bounds(page.lines.slice(start, end + 1));
 }
 
+const originalPdfCache = new Map();
+
+async function originalPdf(reading) {
+  if (reading.blob) return reading.blob;
+  if (!reading.driveId) throw new Error('The original PDF is unavailable.');
+  if (!originalPdfCache.has(reading.id)) {
+    const file = downloadDrivePdf({ id: reading.driveId, name: reading.fileName }).then(async blob => {
+      const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+      const id = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+      if (id !== reading.id) throw new Error('The PDF changed in Drive after indexing. Its screenshot needs an updated reading index.');
+      return blob;
+    }).catch(error => {
+      originalPdfCache.delete(reading.id);
+      throw error;
+    });
+    if (originalPdfCache.size >= 4) originalPdfCache.delete(originalPdfCache.keys().next().value);
+    originalPdfCache.set(reading.id, file);
+  }
+  return originalPdfCache.get(reading.id);
+}
+
 export async function renderEvidence(reading, pageNumber, region) {
-  return withDocument(reading.blob, async pdf => {
+  return withDocument(await originalPdf(reading), async pdf => {
     const page = await pdf.getPage(pageNumber);
     const base = page.getViewport({ scale: 1 });
     const viewport = page.getViewport({ scale: Math.min(3, 2200 / Math.max(base.width, base.height)) });
