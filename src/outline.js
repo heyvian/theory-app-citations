@@ -44,6 +44,7 @@ function concepts(query) {
 }
 
 function lineWindows(page) {
+  if (page.frontMatter) return [];
   const windows = [];
   const consecutive = (a, b) => b.top >= a.top - 0.002 && b.top - a.bottom < 0.038 &&
     (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.025 || Math.abs(a.left - b.left) < 0.07);

@@ -7,7 +7,7 @@ let model;
 const cache = new Map();
 
 async function embed(extractor, passages) {
-  const result = await extractor(passages, { pooling: 'mean', normalize: true });
+  const result = await extractor(passages, { pooling: 'cls', normalize: true });
   return result.tolist();
 }
 

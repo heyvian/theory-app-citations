@@ -10,6 +10,7 @@ import {
 } from 'lucide';
 import { allReadings, saveReading, removeReading, loadDraft, saveDraft } from './store.js';
 import { citationFormats, citationText, missingFields } from './citations.js';
+import { readDriveList, downloadDrivePdf } from './drive.js';
 import { generateOutline, cleanQuery, candidateKey, outlineCoverage, searchPassages } from './outline.js';
 
 const icons = { LayoutPanelTop, LibraryBig, Quote, Search, FileText,
@@ -194,7 +195,7 @@ function outlineMarkup() {
         <header><span class="outline-index">${formatNumber(index + 1)}</span><div><h3>${section.title}</h3><p>${section.range}</p></div></header>
         <p>${escape(section.prompt)}</p>
         <p class="writing-move">${escape(outline.synthesis?.moves[index] || section.task)}</p>
-        ${evidence.length ? '<div class="section-evidence">' + evidence.map((item, position) => evidenceCard(item, 'outline', 'S' + (index + 1) + 'P' + (position + 1))).join('') + '</div>' :
+        ${evidence.length ? '<div class="section-evidence">' + evidence.map(item => evidenceCard(item, 'outline', 'S' + (index + 1) + 'P' + (section.evidence.indexOf(item) + 1))).join('') + '</div>' :
           index > 0 && index < 4 ? '<p class="no-evidence">Look for a passage that supports this move before drafting this section.</p>' : ''}
       </article>`;
     }).join('')}`;
@@ -217,18 +218,22 @@ function intro(kicker, title, copy, action = '') {
 }
 
 function library() {
+  const scanned = state.readings.filter(reading => reading.pages.some(page => page.characterCount < 36 && !page.ocr)).length;
   return `
     ${intro('SOURCE MATERIAL', 'Reading library', 'Add your assigned readings, confirm their publication details, and organize them by course session.')}
     <div id="dropzone" class="dropzone">
       <div class="empty-icon">${svg('upload')}</div>
       <strong>Drop your course PDFs here</strong><p>Text PDFs are indexed immediately. Image-only pages can be processed with OCR.</p>
       <div class="upload-actions">${button('Choose PDFs', 'plus', 'upload', 'primary', state.uploading ? 'disabled' : '')}
-      ${button('Choose a folder', 'folder-open', 'folder', 'secondary', state.uploading ? 'disabled' : '')}</div>
+      ${button('Choose a folder', 'folder-open', 'folder', 'secondary', state.uploading ? 'disabled' : '')}
+      ${button('Import Drive list', 'download', 'drive-import', 'secondary', state.uploading ? 'disabled' : '')}</div>
+      <input id="drive-input" type="file" accept="application/json,.json" hidden>
       <input id="pdf-input" type="file" accept="application/pdf,.pdf" multiple hidden>
       <input id="folder-input" type="file" webkitdirectory multiple hidden>
       <p id="upload-status" class="inline-status" role="status" ${state.busy && state.uploading ? '' : 'hidden'}>${escape(state.busy)}</p>
     </div>
-    <section class="library-list"><div class="section-heading"><div><h2>Your readings</h2><p>${state.readings.length} ${state.readings.length === 1 ? 'document' : 'documents'} in this browser</p></div></div>
+    <section class="library-list"><div class="section-heading"><div><h2>Your readings</h2><p>${state.readings.length} ${state.readings.length === 1 ? 'document' : 'documents'} in this browser</p></div>
+      ${scanned ? button('Run OCR on scans', 'scan-text', 'ocr-all', 'secondary', state.uploading ? 'disabled' : '') : ''}</div>
       ${state.readings.length ? '<div class="panel reading-rows">' + state.readings.map(readingRow).join('') + '</div>' :
         empty('library-big', state.loaded ? 'Your library is empty' : 'Opening your library…', state.loaded ? 'Upload PDFs to start building a source library for your outline.' : 'Reading documents saved on this device.')}
     </section>`;
@@ -311,13 +316,14 @@ function showMetadata(reading, fromEvidence = false) {
   const sessions = [...new Set(state.readings.map(item => item.meta.session?.trim()).filter(Boolean))].sort();
   showModal('Edit citation details', 'READING LIBRARY', `
     <form id="metadata-form" class="dialog-form" data-id="${escape(reading.id)}" data-back="${fromEvidence}">
-      <p class="form-hint file-hint">${svg('file-text')} ${escape(reading.fileName)}</p>
+      <p class="form-hint file-hint">${svg('file-text')} ${escape(reading.fileName)}${m.provenance ? ' · ' + escape(m.provenance) : ''}</p>
       <div class="metadata-grid">
         ${field(m, 'title', 'Title', '', 'required')}
         <label class="field"><span>Publication type</span><select name="kind">
           ${[['book', 'Book'], ['chapter', 'Book chapter or essay'], ['article', 'Journal article']].map(([key, label]) => '<option value="' + key + '" ' + (m.kind === key ? 'selected' : '') + '>' + label + '</option>').join('')}
         </select></label>
         ${field(m, 'authors', 'Authors', 'First Last; First Last')}
+        ${field(m, 'translators', 'Translators', 'First Last; First Last')}
         ${field(m, 'year', 'Year', '1993')}
         ${field(m, 'container', 'Book or journal title')}
         ${field(m, 'editors', 'Editors', 'First Last; First Last')}
@@ -334,9 +340,10 @@ function showMetadata(reading, fromEvidence = false) {
         ${field(m, 'session', 'Course session', 'For example, Session 4', 'list="sessions"')}
         <datalist id="sessions">${sessions.map(session => '<option value="' + escape(session) + '">').join('')}</datalist>
       </div>
-      <div class="page-mapping"><h3>Printed page numbers</h3><p class="form-hint">If the PDF page and printed number differ, enter one pair. Later pages use the same offset.</p>
+      <div class="page-mapping"><h3>Printed page numbers</h3><p class="form-hint">If the PDF page and printed number differ, enter one pair. For a scanned spread, enter the left-hand printed page.</p>
         <div class="metadata-grid">${field(m, 'firstPdfPage', 'PDF page', '1', 'type="number" min="1" max="' + reading.pages.length + '"')}
-        ${field(m, 'firstPrintPage', 'Printed page number', '77', 'type="number" min="1"')}</div>
+        ${field(m, 'firstPrintPage', 'Printed page number', '77', 'type="number" min="1"')}
+        <label class="field"><span>Printed pages per PDF page</span><select name="pagesPerSheet"><option value="1">One page</option><option value="2" ${m.pagesPerSheet === '2' ? 'selected' : ''}>Two pages, side by side</option></select></label></div>
       </div>
       <label class="checkbox"><input type="checkbox" name="assigned" ${m.assigned ? 'checked' : ''}> Assigned course reading</label>
       <label class="checkbox"><input type="checkbox" name="confirmed" ${m.confirmed ? 'checked' : ''}> I’ve checked these details against the publication</label>
@@ -347,11 +354,16 @@ function showMetadata(reading, fromEvidence = false) {
     </form>`, { wide: true });
 }
 
+function citationHtml(format) {
+  return format.segments.map(part =>
+    part.style === 'italic' ? '<i>' + escape(part.text) + '</i>' :
+      part.style === 'quote' ? '“' + escape(part.text) + '”' : escape(part.text),
+  ).join('');
+}
+
 function citationMarkup() {
   return modalFormats.filter(format => format.group === state.citationStyle).map(format => `
-    <article class="citation-format"><div><h3>${format.label}</h3><p>${format.segments.map(part =>
-      part.style === 'italic' ? '<em>' + escape(part.text) + '</em>' :
-        part.style === 'quote' ? '“' + escape(part.text) + '”' : escape(part.text)).join('')}</p></div>
+    <article class="citation-format"><div><h3>${format.label}</h3><p>${citationHtml(format)}</p></div>
       <button type="button" class="icon-button" data-action="copy" data-format="${escape(format.label)}" aria-label="Copy ${escape(format.label)}" title="Copy citation">${svg('copy')}</button>
     </article>`).join('');
 }
@@ -363,7 +375,8 @@ async function showEvidence(item, full = false) {
   modalState = { item, full };
   const { pageLocator, passageBounds, renderEvidence } = await getPdf();
   if (modalState?.item !== item || modalState?.full !== full) return;
-  const locator = pageLocator(reading, page);
+  const region = passageBounds(page, item.start, item.end);
+  const locator = pageLocator(reading, page, region);
   modalFormats = citationFormats(reading.meta, locator);
   const missing = missingFields(reading.meta);
   if (captureURL) URL.revokeObjectURL(captureURL);
@@ -384,7 +397,7 @@ async function showEvidence(item, full = false) {
     </div>`, { wide: true });
   const target = dialog.querySelector('#proof-image');
   try {
-    const blob = await renderEvidence(reading, item.page, full ? null : passageBounds(page, item.start, item.end));
+    const blob = await renderEvidence(reading, item.page, full ? null : region);
     if (target !== dialog.querySelector('#proof-image') || !dialog.open) return;
     captureURL = URL.createObjectURL(blob);
     const image = document.createElement('img');
@@ -414,8 +427,9 @@ async function fileId(file) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function upload(files) {
+async function upload(files, drive = false) {
   if (state.uploading) return;
+  if (state.working) return notify('Wait for the current outline to finish before importing more readings.');
   const pdfs = [...files].filter(file => /\.pdf$/i.test(file.name) || file.type === 'application/pdf');
   if (!pdfs.length) return notify('Choose one or more PDF files.');
   state.uploading = true;
@@ -424,18 +438,19 @@ async function upload(files) {
   let added = 0;
   try {
     const { indexPdf } = await getPdf();
-    for (const file of pdfs) {
+    for (const [index, entry] of pdfs.entries()) {
       try {
-        status('Opening ' + file.name + '…');
+        status((drive ? 'Downloading' : 'Opening') + ' ' + (index + 1) + ' of ' + pdfs.length + ' · ' + entry.name + '…');
+        const file = drive ? await downloadDrivePdf(entry) : entry;
         const id = await fileId(file);
         if (getReading(id)) continue;
-        const data = await indexPdf(file, (page, total) => status(file.name + ' · indexing page ' + page + ' of ' + total));
+        const data = await indexPdf(file, (page, total) => status(file.name + ' · indexing page ' + page + ' of ' + total), entry.metadata);
         const reading = { ...data, id, created: Date.now() };
         await saveReading(reading);
         state.readings.push(reading);
         added++;
       } catch (error) {
-        errors.push(file.name + ' (' + (error.name === 'PasswordException' ? 'password protected' : error.message || 'could not open') + ')');
+        errors.push(entry.name + ' (' + (error.name === 'PasswordException' ? 'password protected' : error.message || 'could not open') + ')');
       }
     }
   } catch (error) {
@@ -445,23 +460,35 @@ async function upload(files) {
     status('');
     render();
   }
-  if (errors.length) notify('Could not add ' + errors.join('; '));
+  if (errors.length) notify(added + ' added. Could not open ' + errors.length + ' files. ' + errors.slice(0, 3).join('; '));
   else notify(added ? added + (added === 1 ? ' reading added.' : ' readings added.') : 'These PDFs are already in your library.');
 }
 
-async function runOcr(reading) {
-  if (!reading || state.uploading) return;
+async function runOcr(readings) {
+  if (!readings.length || state.uploading) return;
+  if (state.working) return notify('Wait for the current outline to finish before running OCR.');
   state.uploading = true;
   render();
   status('Loading OCR…');
+  let failed = 0;
   try {
-    const { ocrPdf } = await getPdf();
-    const updated = await ocrPdf(reading, (page, total) => status('Recognizing scan ' + page + ' of ' + total + ' in ' + readingTitle(reading) + '…'));
-    await saveReading(updated);
-    state.readings = state.readings.map(item => item.id === updated.id ? updated : item);
-    notify('OCR complete. Check the PDF crop before quoting scanned text.');
+    const { withOcr } = await getPdf();
+    await withOcr(async recognize => {
+      for (const [index, reading] of readings.entries()) {
+        try {
+          const updated = await recognize(reading, (page, total) =>
+            status('Reading ' + (index + 1) + ' of ' + readings.length + ' · scan ' + page + ' of ' + total + ' · ' + readingTitle(reading)),
+          );
+          await saveReading(updated);
+          state.readings = state.readings.map(item => item.id === updated.id ? updated : item);
+        } catch (error) {
+          failed++;
+        }
+      }
+    });
+    notify(failed ? 'OCR finished with ' + failed + ' documents that could not be scanned.' : 'OCR complete. Check the PDF crop before quoting scanned text.');
   } catch (error) {
-    notify('OCR failed: ' + (error.message || 'could not recognize this PDF'));
+    notify('OCR failed: ' + (error.message || 'could not load the OCR engine'));
   } finally {
     state.uploading = false;
     status('');
@@ -471,6 +498,7 @@ async function runOcr(reading) {
 
 async function buildOutline() {
   if (state.working) return;
+  if (state.uploading) return notify('Wait for the reading library to finish updating.');
   const query = cleanQuery(state.prompt);
   if (query.length < 8) {
     document.querySelector('#research-prompt')?.focus();
@@ -537,7 +565,7 @@ function download(url, name) {
 function exportOutline() {
   const outline = state.outline;
   if (!outline) return;
-  getPdf().then(({ pageLocator }) => {
+  getPdf().then(({ pageLocator, passageBounds }) => {
     const lines = ['# ARCH 602 Design Theory Essay Outline', '', 'Research prompt: ' + outline.query, ''];
     if (outline.synthesis) lines.push('Working thesis: ' + outline.synthesis.thesis, '');
     const bibliography = new Map();
@@ -547,7 +575,7 @@ function exportOutline() {
         const reading = getReading(item.readingId);
         if (!reading) continue;
         const page = reading.pages.find(page => page.number === item.page);
-        const locator = pageLocator(reading, page);
+        const locator = pageLocator(reading, page, passageBounds(page, item.start, item.end));
         const formats = citationFormats(reading.meta, locator);
         if (!bibliography.has(reading.id)) bibliography.set(reading.id, citationText(formats[2]));
         lines.push('> ' + item.text, '', 'Note: ' + citationText(formats[0]), 'Source: ' + reading.fileName + ', PDF page ' + item.page + ' (' + locator.basis + ').', '');
@@ -567,8 +595,15 @@ app.addEventListener('input', event => {
   }
 });
 
-app.addEventListener('change', event => {
+app.addEventListener('change', async event => {
   if (['pdf-input', 'folder-input'].includes(event.target.id)) upload(event.target.files);
+  if (event.target.id === 'drive-input' && event.target.files[0]) {
+    try {
+      await upload(await readDriveList(event.target.files[0]), true);
+    } catch (error) {
+      notify(error.message || 'Could not read the Drive list.');
+    }
+  }
 });
 
 app.addEventListener('submit', event => {
@@ -660,9 +695,11 @@ document.addEventListener('click', async event => {
     case 'upload-library': route('library'); document.querySelector('#pdf-input')?.click(); break;
     case 'upload': document.querySelector('#pdf-input')?.click(); break;
     case 'folder': document.querySelector('#folder-input')?.click(); break;
+    case 'drive-import': document.querySelector('#drive-input')?.click(); break;
     case 'metadata': showMetadata(getReading(id)); break;
     case 'edit-evidence': showMetadata(getReading(id), true); break;
-    case 'ocr': runOcr(getReading(id)); break;
+    case 'ocr': if (getReading(id)) runOcr([getReading(id)]); break;
+    case 'ocr-all': runOcr(state.readings.filter(reading => reading.pages.some(page => page.characterCount < 36 && !page.ocr))); break;
     case 'search-view': route('search'); break;
     case 'close': dialog.close(); break;
     case 'evidence': {
@@ -687,7 +724,15 @@ document.addEventListener('click', async event => {
     case 'copy': {
       const selected = modalFormats.find(item => item.label === format);
       try {
-        await navigator.clipboard.writeText(citationText(selected));
+        if (window.ClipboardItem && navigator.clipboard.write) {
+          const item = new ClipboardItem({
+            'text/plain': new Blob([citationText(selected)], { type: 'text/plain' }),
+            'text/html': new Blob([citationHtml(selected)], { type: 'text/html' }),
+          });
+          await navigator.clipboard.write([item]);
+        } else {
+          await navigator.clipboard.writeText(citationText(selected));
+        }
         notify('Citation copied.');
       } catch (error) {
         notify('Clipboard access is unavailable. You can select and copy the citation text.');

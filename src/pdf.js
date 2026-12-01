@@ -1,6 +1,7 @@
 import * as pdfjs from 'pdfjs-dist';
 import workerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import ocrWorker from 'tesseract.js/dist/worker.min.js?url';
+import { initialMetadata } from './metadata.js';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerSrc;
 
@@ -79,12 +80,11 @@ function getLines(content, viewport) {
   return lines;
 }
 
-function extractPageNumber(lines) {
-  const candidates = lines.map(line => {
+function extractPageNumbers(lines) {
+  return lines.map(line => {
     const zone = line.bottom < 0.14 ? 1 - line.bottom : line.top > 0.85 ? line.top : 0;
-    return { zone, value: line.text.match(numberedPage)?.[1] };
-  }).filter(candidate => candidate.zone && candidate.value);
-  return candidates.sort((a, b) => b.zone - a.zone)[0]?.value;
+    return { zone, value: line.text.match(numberedPage)?.[1], x: (line.left + line.right) / 2 };
+  }).filter(candidate => candidate.zone && candidate.value).sort((a, b) => b.zone - a.zone);
 }
 
 function detectedNumbering(pages) {
@@ -118,7 +118,7 @@ async function withDocument(blob, callback) {
   }
 }
 
-export async function indexPdf(file, progress) {
+export async function indexPdf(file, progress, supplied) {
   return withDocument(file, async pdf => {
     const [{ info }, pageLabels] = await Promise.all([
       pdf.getMetadata().catch(() => ({ info: {} })),
@@ -130,39 +130,28 @@ export async function indexPdf(file, progress) {
       const viewport = page.getViewport({ scale: 1 });
       const lines = getLines(await page.getTextContent(), viewport);
       const characterCount = lines.reduce((sum, line) => sum + readable(line.text), 0);
+      const printCandidates = extractPageNumbers(lines);
       pages.push({
         number, lines, characterCount,
         label: pageLabels?.[number - 1] || '',
-        printCandidate: extractPageNumber(lines),
+        printCandidate: printCandidates[0]?.value, printCandidates,
       });
       page.cleanup();
       progress(number, pdf.numPages);
     }
-    const title = normalize(info?.Title);
-    const filenameTitle = file.name.replace(/\.pdf$/i, '').replace(/[_]+/g, ' ').trim();
-    const hasTitle = Boolean(title && !/^(untitled|microsoft word|\.\.\.)/i.test(title));
-    const authors = normalize(info?.Author);
-
     return {
       pages,
       fileName: file.name,
       blob: file,
       detectedOffset: detectedNumbering(pages),
-      meta: {
-        title: hasTitle ? title : filenameTitle,
-        authors: /^(author|unknown|admin|user)$/i.test(authors) ? '' : authors,
-        kind: 'book',
-        assigned: true,
-        session: '',
-        confirmed: false,
-      },
+      meta: initialMetadata(file.name, info, pages, supplied),
     };
   });
 }
 
 export const needsOcr = page => page.characterCount < 36 && !page.ocr;
 
-export async function ocrPdf(reading, progress) {
+export async function withOcr(callback) {
   const { createWorker } = await import('tesseract.js');
   const worker = await createWorker('eng', 1, {
     workerPath: ocrWorker,
@@ -172,49 +161,63 @@ export async function ocrPdf(reading, progress) {
     cacheMethod: 'none',
   });
   try {
-    return await withDocument(reading.blob, async pdf => {
-      const targets = reading.pages.filter(needsOcr);
-      const updates = new Map();
-      for (const [index, target] of targets.entries()) {
-        progress(index + 1, targets.length);
-        const nativePage = await pdf.getPage(target.number);
-        const viewport = nativePage.getViewport({ scale: 1700 / nativePage.getViewport({ scale: 1 }).width });
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.ceil(viewport.width);
-        canvas.height = Math.ceil(viewport.height);
-        await nativePage.render({ canvas, viewport }).promise;
-        const { data } = await worker.recognize(canvas, {}, { blocks: true });
-        const lines = (data.blocks || []).flatMap(block => block.paragraphs.flatMap(paragraph =>
-          paragraph.lines.map(line => ({
-            text: normalize(line.text),
-            left: line.bbox.x0 / viewport.width,
-            right: line.bbox.x1 / viewport.width,
-            top: line.bbox.y0 / viewport.height,
-            bottom: line.bbox.y1 / viewport.height,
-          })),
-        )).filter(line => line.text);
-        updates.set(target.number, {
-          ...target, lines, ocr: true, printCandidate: extractPageNumber(lines),
-          characterCount: lines.reduce((sum, line) => sum + readable(line.text), 0),
-        });
-        canvas.width = canvas.height = 0;
-        nativePage.cleanup();
-      }
-      const pages = reading.pages.map(page => updates.get(page.number) || page);
-      return { ...reading, pages, detectedOffset: detectedNumbering(pages) };
-    });
+    return await callback((reading, progress) => recognizePdf(worker, reading, progress));
   } finally {
     await worker.terminate();
   }
 }
 
-export function pageLocator(reading, page) {
-  const { firstPdfPage, firstPrintPage } = reading.meta;
+async function recognizePdf(worker, reading, progress) {
+  return withDocument(reading.blob, async pdf => {
+    const targets = reading.pages.filter(needsOcr);
+    const updates = new Map();
+    for (const [index, target] of targets.entries()) {
+      progress(index + 1, targets.length);
+      const nativePage = await pdf.getPage(target.number);
+      const viewport = nativePage.getViewport({ scale: 1700 / nativePage.getViewport({ scale: 1 }).width });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      await nativePage.render({ canvas, viewport }).promise;
+      const { data } = await worker.recognize(canvas, {}, { blocks: true });
+      const lines = (data.blocks || []).flatMap(block => block.paragraphs.flatMap(paragraph =>
+        paragraph.lines.map(line => ({
+          text: normalize(line.text),
+          left: line.bbox.x0 / viewport.width,
+          right: line.bbox.x1 / viewport.width,
+          top: line.bbox.y0 / viewport.height,
+          bottom: line.bbox.y1 / viewport.height,
+        })),
+      )).filter(line => line.text);
+      const printCandidates = extractPageNumbers(lines);
+      updates.set(target.number, {
+        ...target, lines, ocr: true, printCandidate: printCandidates[0]?.value, printCandidates,
+        characterCount: lines.reduce((sum, line) => sum + readable(line.text), 0),
+      });
+      canvas.width = canvas.height = 0;
+      nativePage.cleanup();
+    }
+    const pages = reading.pages.map(page => updates.get(page.number) || page);
+    return { ...reading, pages, detectedOffset: detectedNumbering(pages) };
+  });
+}
+
+export function pageLocator(reading, page, region) {
+  const { firstPdfPage, firstPrintPage, pagesPerSheet } = reading.meta;
+  const center = region ? (region.left + region.right) / 2 : 0.5;
   if (firstPdfPage && firstPrintPage && page.number >= Number(firstPdfPage)) {
-    return { value: String(Number(firstPrintPage) + page.number - Number(firstPdfPage)), basis: 'Your page mapping' };
+    const stride = Number(pagesPerSheet) === 2 ? 2 : 1;
+    const side = stride === 2 && center > 0.5 ? 1 : 0;
+    return { value: String(Number(firstPrintPage) + (page.number - Number(firstPdfPage)) * stride + side), basis: 'Your page mapping' };
+  }
+  const printCandidates = page.printCandidates || [];
+  if (printCandidates.some(candidate => candidate.x < 0.45) && printCandidates.some(candidate => candidate.x > 0.55)) {
+    const numbers = printCandidates.filter(candidate => (candidate.x > 0.5) === (center > 0.5));
+    if (numbers.length) return { value: numbers[0].value, basis: 'Detected printed page number · check the scanned spread' };
   }
   if (page.label && page.label !== String(page.number)) {
-    return { value: page.label, basis: 'Embedded PDF page label' };
+    const value = page.label.replace(/^p(?:age)?\.?\s+(?=\d|[ivxlcdm]+$)/i, '');
+    return { value, basis: 'Embedded PDF page label' };
   }
   if (reading.detectedOffset !== null && reading.detectedOffset !== undefined) {
     const predicted = page.number + reading.detectedOffset;
