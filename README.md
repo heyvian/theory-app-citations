@@ -3,9 +3,9 @@
 Margin is an ARCH 602 research workspace that runs in the browser. Add PDFs, review bibliographic details and session tags, and enter a question, idea, or thesis. The outline follows the assignment’s three levels of argument and checks coverage of eight assigned readings across three course sessions.
 
 - **Reading library** indexes PDF text and can run English OCR on all scanned readings in a batch. It also accepts a Margin Drive reading list for PDFs that Google Drive makes accessible by shared link. Confirm the publication details for the edition you uploaded. If the PDF has cover pages or its displayed numbers differ from the printed pages, enter a pair of page numbers to set the offset.
-- **Essay workspace** combines keyword and concept matching with an optional BGE semantic model. With synthesis enabled, the app tries the browser's built-in language model and then Qwen 2.5 3B on WebGPU. Downloads and hardware support vary by browser. The PDF-based outline remains available when a model is unavailable.
-- **Passage search** searches across indexed readings for a phrase or keywords. It works independently of outline generation.
-- **Citation desk** shows the original page or passage crop, transcript, Chicago 17 full and shortened notes and bibliography, APA 7 and MLA 9. Check the displayed metadata and printed page numbers before submitting. Chicago is the assignment's required style.
+- **Essay workspace** matches distinct parts of the prompt against both course readings and uploads, then suggests how each citation could support the essay brief. The optional BGE semantic model compares passages by meaning. With synthesis enabled, the app tries the browser's built-in language model and then Qwen 2.5 3B on WebGPU. Downloads and hardware support vary by browser. The PDF-based outline remains available when a model is unavailable.
+- **Passage search** searches across indexed readings for a phrase or keywords and highlights the matching text. It works independently of outline generation.
+- **Citation desk** shows the original page or passage crop with optional highlights, transcript, Chicago 17 full and shortened notes and bibliography, APA 7 and MLA 9. Check the displayed metadata and printed page numbers before submitting. Chicago is the assignment's required style.
 
 PDFs, drafts, evidence images, and model inputs stay in the browser. OCR dependencies are served with the app. Optional model weights are downloaded from their publishers. Each browser has its own library, and clearing browser data removes it.
 

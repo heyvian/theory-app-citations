@@ -12,7 +12,7 @@ import { allReadings, saveReading, removeReading, loadDraft, saveDraft } from '.
 import { citationFormats, citationText, missingFields } from './citations.js';
 import { readDriveList, downloadDrivePdf } from './drive.js';
 import { courseCatalogURL, loadCourseReadings, saveCourseMetadata } from './course.js';
-import { generateOutline, cleanQuery, candidateKey, outlineCoverage, searchPassages } from './outline.js';
+import { generateOutline, cleanQuery, candidateKey, outlineCoverage, searchPassages, searchHighlights } from './outline.js';
 
 const icons = { LayoutPanelTop, LibraryBig, Quote, Search, FileText,
   CircleHelp, Plus, Sparkles, Check, BookOpen, Upload, Settings2, X, Image, Copy,
@@ -203,13 +203,39 @@ function outlineMarkup() {
     }).join('')}`;
 }
 
+function markedText(text, query) {
+  let start = 0;
+  let html = '';
+  for (const [from, to] of searchHighlights(text, query)) {
+    html += escape(text.slice(start, from)) + '<mark>' + escape(text.slice(from, to)) + '</mark>';
+    start = to;
+  }
+  return html + escape(text.slice(start));
+}
+
+function citationUse(item, label = '') {
+  const outline = state.outline;
+  if (!label && outline?.synthesis?.uses) {
+    for (const [sectionIndex, section] of outline.sections.entries()) {
+      const index = section.evidence.indexOf(item);
+      if (index >= 0) {
+        label = 'S' + (sectionIndex + 1) + 'P' + (index + 1);
+        break;
+      }
+    }
+  }
+  return (label && outline?.synthesis?.uses?.[label]) || item.use || '';
+}
+
 function evidenceCard(item, collection, label = '') {
   const reading = getReading(item.readingId);
   if (!reading) return '';
-  return `<button type="button" class="evidence-card" data-action="evidence" data-collection="${collection}" data-key="${escape(candidateKey(item))}">
+  const use = collection === 'outline' ? citationUse(item, label) : '';
+  return `<button type="button" class="evidence-card${collection === 'search' ? ' search-result' : ''}" data-action="evidence" data-collection="${collection}" data-key="${escape(candidateKey(item))}">
     <span class="evidence-icon">${svg('quote')}</span>
     <span><strong>${label ? '<small>' + label + '</small> ' : ''}${escape(readingTitle(reading))}</strong>
-    <span class="excerpt">${escape(item.text)}</span>
+    <span class="excerpt">${markedText(item.text, collection === 'search' ? state.search : '')}</span>
+    ${use ? '<span class="evidence-use">' + escape(use) + '</span>' : ''}
     <span class="evidence-location">PDF page ${item.page}${item.semantic ? ' · semantic match' : ''}${item.terms?.length ? ' · ' + escape(item.terms.slice(0, 4).join(', ')) : ''}</span></span>
     ${svg('chevron-right')}
   </button>`;
@@ -385,13 +411,15 @@ function citationMarkup() {
     </article>`).join('');
 }
 
-async function showEvidence(item, full = false) {
+async function showEvidence(item, { full = false, highlighted = true, query = '', note = '' } = {}) {
   const reading = getReading(item.readingId);
   const page = reading?.pages.find(page => page.number === item.page);
   if (!page) return;
-  modalState = { item, full };
+  const view = { item, full, highlighted, query, note };
+  modalState = view;
   const { pageLocator, passageBounds, renderEvidence } = await getPdf();
-  if (modalState?.item !== item || modalState?.full !== full) return;
+  if (modalState !== view) return;
+  const passageLines = page.lines.slice(item.start, item.end + 1);
   const region = passageBounds(page, item.start, item.end);
   const locator = pageLocator(reading, page, region);
   modalFormats = citationFormats(reading.meta, locator);
@@ -403,9 +431,11 @@ async function showEvidence(item, full = false) {
       <div class="proof-header"><div><strong>PDF page ${item.page} · citation page ${escape(locator.value)}</strong><p>${escape(locator.basis)}${page.ocr ? ' · OCR transcript' : ''}</p></div>
       ${button(full ? 'Passage crop' : 'Full page', 'panel-top', 'toggle-capture', 'secondary')}</div>
       <figure class="proof-image" id="proof-image"><p role="status">Rendering the original PDF…</p></figure>
-      <div class="proof-actions">${button('Download PNG', 'download', 'save-image', 'secondary', 'id="save-image" disabled')}
+      <div class="proof-actions">${button(highlighted ? 'Hide highlights' : 'Show highlights', null, 'toggle-highlight', 'secondary', 'aria-pressed="' + highlighted + '"')}
+      ${button('Download PNG', 'download', 'save-image', 'secondary', 'id="save-image" disabled')}
       ${button('Open original PDF', 'file-text', 'open-pdf', 'secondary')}</div>
-      <details class="transcript"><summary>Passage transcript</summary><blockquote>${escape(item.text)}</blockquote></details>
+      <details class="transcript"><summary>Passage transcript</summary><blockquote>${markedText(item.text, query)}</blockquote></details>
+      ${note ? '<section class="proof-note"><h3>How you could use this citation</h3><p>' + escape(note) + '</p></section>' : ''}
       ${missing.length || !reading.meta.confirmed || locator.provisional ? `<div class="callout metadata-callout">${svg('triangle-alert')}<span>${missing.length ? 'Missing details: ' + escape(missing.join(', ')) + '.' : locator.provisional ? 'Confirm the printed page number for the citation.' : 'Check the publication details before submitting.'}</span>
         <button type="button" class="text-button" data-action="edit-evidence" data-id="${escape(reading.id)}">Edit details</button></div>` : ''}
       <div class="style-tabs" aria-label="Citation style">${['Chicago 17', 'APA 7', 'MLA 9'].map(style =>
@@ -414,12 +444,12 @@ async function showEvidence(item, full = false) {
     </div>`, { wide: true });
   const target = dialog.querySelector('#proof-image');
   try {
-    const blob = await renderEvidence(reading, item.page, full ? null : region);
-    if (target !== dialog.querySelector('#proof-image') || !dialog.open) return;
+    const blob = await renderEvidence(reading, item.page, full ? null : region, highlighted ? passageLines : []);
+    if (modalState !== view || target !== dialog.querySelector('#proof-image') || !dialog.open) return;
     captureURL = URL.createObjectURL(blob);
     const image = document.createElement('img');
     image.src = captureURL;
-    image.alt = full ? 'Original PDF page ' + item.page : 'Screenshot of the cited passage on PDF page ' + item.page;
+    image.alt = (full ? 'Original PDF page ' : 'Passage crop from PDF page ') + item.page + (highlighted ? ' with the cited text highlighted' : '');
     target.replaceChildren(image);
     dialog.querySelector('#save-image').disabled = false;
   } catch (error) {
@@ -536,6 +566,10 @@ async function buildOutline() {
   status('Preparing your outline…');
   const messages = [];
   try {
+    const firstOutline = generateOutline(query, readings);
+    state.outline = firstOutline;
+    persist();
+    if (state.view === 'workspace') render();
     let semantic = [];
     let languageTools;
     if (language !== 'keywords') {
@@ -547,7 +581,7 @@ async function buildOutline() {
         messages.push('Semantic matching was unavailable. Used keyword and concept matching.');
       }
     }
-    const outline = generateOutline(query, readings, semantic);
+    const outline = semantic.length ? generateOutline(query, readings, semantic) : firstOutline;
     state.outline = outline;
     persist();
     if (state.view === 'workspace') render();
@@ -599,6 +633,8 @@ function exportOutline() {
         const formats = citationFormats(reading.meta, locator);
         const workKey = reading.meta.courseReadingKey || reading.id;
         if (!bibliography.has(workKey)) bibliography.set(workKey, citationText(formats[2]));
+        const use = citationUse(item);
+        if (use) lines.push(use, '');
         lines.push('> ' + item.text, '', 'Note: ' + citationText(formats[0]), 'Source: ' + reading.fileName + ', PDF page ' + item.page + ' (' + locator.basis + ').', '');
       }
     }
@@ -684,7 +720,7 @@ dialog.addEventListener('submit', async event => {
       else await saveReading(updated);
       state.readings = state.readings.map(item => item.id === updated.id ? updated : item);
       render();
-      if (event.target.dataset.back === 'true' && modalState) showEvidence(modalState.item, modalState.full);
+      if (event.target.dataset.back === 'true' && modalState) showEvidence(modalState.item, modalState);
       else dialog.close();
       notify('Citation details saved.');
     } catch (error) {
@@ -727,11 +763,14 @@ document.addEventListener('click', async event => {
     case 'close': dialog.close(); break;
     case 'evidence': {
       const item = (collection === 'search' ? state.results : validEvidence()).find(item => candidateKey(item) === key);
-      if (item) showEvidence(item);
+      if (item) showEvidence(item, collection === 'search' ? { query: state.search } : { note: citationUse(item) });
       break;
     }
     case 'toggle-capture':
-      if (modalState) showEvidence(modalState.item, !modalState.full);
+      if (modalState) showEvidence(modalState.item, { ...modalState, full: !modalState.full });
+      break;
+    case 'toggle-highlight':
+      if (modalState) showEvidence(modalState.item, { ...modalState, highlighted: !modalState.highlighted });
       break;
     case 'style':
       state.citationStyle = style;

@@ -255,7 +255,7 @@ async function originalPdf(reading) {
   return originalPdfCache.get(reading.id);
 }
 
-export async function renderEvidence(reading, pageNumber, region) {
+export async function renderEvidence(reading, pageNumber, region, highlightLines = []) {
   return withDocument(await originalPdf(reading), async pdf => {
     const page = await pdf.getPage(pageNumber);
     const base = page.getViewport({ scale: 1 });
@@ -268,6 +268,20 @@ export async function renderEvidence(reading, pageNumber, region) {
     canvas.width = Math.ceil(right - left);
     canvas.height = Math.ceil(bottom - top);
     await page.render({ canvas, viewport, transform: [1, 0, 0, 1, -left, -top], background: '#fff' }).promise;
+    if (highlightLines.length) {
+      const context = canvas.getContext('2d');
+      context.save();
+      context.globalCompositeOperation = 'multiply';
+      context.fillStyle = 'rgba(255, 220, 80, 0.48)';
+      for (const line of highlightLines) {
+        const x = line.left * viewport.width - left;
+        const y = line.top * viewport.height - top;
+        const width = (line.right - line.left) * viewport.width;
+        const height = (line.bottom - line.top) * viewport.height;
+        if (width > 0 && height > 0) context.fillRect(x - 2, y, width + 4, height);
+      }
+      context.restore();
+    }
     return new Promise((resolve, reject) => canvas.toBlob(blob => {
       canvas.width = canvas.height = 0;
       if (blob) resolve(blob);

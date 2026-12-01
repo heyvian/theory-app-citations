@@ -258,3 +258,9 @@ input[type='checkbox'], input[type='radio'] { accent-color: #645489; width: 15px
 .course-session summary .session-count { float: right; color: var(--muted); font-weight: 520; font-size: .81rem; }
 .course-session[open] summary { border-bottom: 1px solid var(--line); }
 .uploaded-readings { margin-top: 13px; }
+.excerpt mark, .transcript mark { background: #ffe694; border-radius: 2px; color: inherit; }
+.search-result .excerpt { display: block; }
+.evidence-use { display: block; margin: 4px 0; color: var(--ink); font-size: .83rem; line-height: 1.42; }
+.proof-note { background: var(--paper); border: 1px solid var(--line); border-radius: 7px; margin: 8px 0; padding: 9px 11px; }
+.proof-note h3 { margin: 0 0 4px; font-size: .88rem; }
+.proof-note p { margin: 0; line-height: 1.45; }
