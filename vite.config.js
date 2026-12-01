@@ -12,11 +12,16 @@ const staticAssets = new Map([
 ]);
 const types = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.gz': 'application/octet-stream' };
 
+let outputDirectory;
+
 export default defineConfig({
   base: './',
   worker: { format: 'es' },
   plugins: [{
     name: 'pdf-and-ocr-assets',
+    configResolved(config) {
+      outputDirectory = config.build.outDir;
+    },
     configureServer(server) {
       server.middlewares.use((request, response, next) => {
         const path = new URL(request.url, 'http://localhost').pathname;
@@ -32,7 +37,7 @@ export default defineConfig({
     },
     async closeBundle() {
       for (const [path, source] of staticAssets) {
-        const destination = join('dist', path.slice(1));
+        const destination = join(outputDirectory, path.slice(1));
         await mkdir(join(destination, '..'), { recursive: true });
         await cp(source, destination, { recursive: true });
       }

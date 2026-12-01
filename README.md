@@ -12,3 +12,5 @@ PDFs, drafts, evidence images, and model inputs stay in the browser. OCR depende
 ## Development
 
 Run `npm ci --ignore-scripts` and `npm run dev`. Run `npm run build` for the static site in `dist/`. The ignored install scripts are for Node-side components that the browser build does not use.
+
+GitHub Pages serves the compiled app from `main/docs`. Run `npm run build:pages` and commit the refreshed `docs/` directory when publishing an update there.
