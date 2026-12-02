@@ -43,6 +43,29 @@ const state = {
   working: false, refining: false, updatingAnswers: false, uploading: false,
 };
 const example = 'How should architects balance the reuse of existing buildings with the need for new public access? I want to test whether keeping a building’s existing structure can guide the design of a civic library.';
+const thesisSteps = {
+  position: {
+    title: 'Make a claim',
+    guidance: 'State a judgment a reasonable reader could disagree with. Make clear what you think should change or what should guide the design.',
+    starter: 'In [context], architects should [take a position or make a change].',
+  },
+  criteria: {
+    title: 'Give a reason',
+    guidance: 'Explain why the claim matters and what evidence would support it. Identify a reading, observation, or comparison that helps you make that case.',
+    starter: 'This matters because [consequence]. I would judge it by [specific evidence or criteria].',
+  },
+  application: {
+    title: 'Set the scope',
+    guidance: 'Name the project, conditions, or people your claim applies to. One specific design decision gives the reader a way to see what follows from your argument.',
+    starter: 'I will test this claim in [place or situation] by comparing [two design options].',
+  },
+  reflection: {
+    title: 'Test and qualify the claim',
+    guidance: 'Name an observation or counterexample that could change your mind. Then check that your thesis states a claim and a reason in one or two sentences, with enough scope to show where it holds.',
+    starter: 'In [context], architects should [claim] because [reason]. The claim depends on [condition the design test could challenge].',
+    example: 'A civic library retrofit should retain usable structural bays where they can support an accessible entrance, because keeping them in service reduces the need for new construction.',
+  },
+};
 const svg = name => '<i data-lucide="' + name + '" aria-hidden="true"></i>';
 const getPdf = () => import('./pdf.js');
 const getReading = id => state.readings.find(reading => reading.id === id);
@@ -208,8 +231,8 @@ function outlineMarkup() {
   return `
     <div class="outline-focus panel">
       <div class="section-icon olive">${svg('sparkles')}</div>
-      <div><h3>${thesis ? 'Working thesis to test' : 'Research focus'}</h3><p>${escape(thesis || outline.query)}</p>
-      ${thesis ? '<small>Use the follow-up questions to refine it.</small>' : ''}</div>
+      <div class="outline-focus-text"><h3>${thesis ? 'Working thesis to test' : 'Research focus'}</h3><p>${escape(thesis || outline.query)}</p></div>
+      ${outline.questions?.length ? button('Thesis guide', 'book-open', 'thesis-guide', 'light', 'aria-controls="outline-questions"') : ''}
     </div>
     ${changed ? '<p class="callout">' + svg('triangle-alert') + ' Your library has changed. Generate the outline again to include new or removed readings.</p>' : ''}
     ${coverage.assigned < 8 || coverage.sessions.length !== 3 ? '<p class="callout">' + svg('triangle-alert') + ' This outline cites ' + coverage.assigned + ' assigned ' + (coverage.assigned === 1 ? 'reading' : 'readings') + ' across ' + coverage.sessions.length + ' tagged ' + (coverage.sessions.length === 1 ? 'session' : 'sessions') + (coverage.untagged ? '. ' + coverage.untagged + ' cited readings still need a session tag.' : '.') + '</p>' : ''}
@@ -247,16 +270,30 @@ function followUpMarkup(outline) {
           </button>`).join('')}
       </div>
       <div class="follow-up-editor">
-        ${outline.questions.map(({ id, question }) => `
-          <section id="question-panel-${id}" role="tabpanel" aria-labelledby="question-tab-${id}" ${id === active ? '' : 'hidden'}>
+        ${outline.questions.map(({ id, question }, index) => {
+          const step = thesisSteps[id];
+          return `<section id="question-panel-${id}" role="tabpanel" aria-labelledby="question-tab-${id}" ${id === active ? '' : 'hidden'}>
+            ${step ? `<header class="thesis-step">
+              <p class="thesis-step-number">Step ${index + 1} of ${outline.questions.length}</p>
+              <h3>${escape(step.title)}</h3>
+              <p id="thesis-guidance-${id}">${escape(step.guidance)}</p>
+            </header>` : ''}
             <label for="outline-answer-${id}">${escape(question)}</label>
-            <textarea id="outline-answer-${id}" name="${id}" rows="4" maxlength="1800" placeholder="Write your answer…">${escape(answers[id] || '')}</textarea>
-          </section>`).join('')}
+            <textarea id="outline-answer-${id}" name="${id}" rows="4" maxlength="1800" placeholder="Write your answer…"
+              ${step ? 'aria-describedby="thesis-guidance-' + id + '"' : ''}>${escape(answers[id] || '')}</textarea>
+            ${step ? `<details class="thesis-starter"><summary>${step.example ? 'Sentence starter and example' : 'Sentence starter'}</summary>
+              <p>${escape(step.starter)}</p>${step.example ? '<p><strong>Example</strong> ' + escape(step.example) + '</p>' : ''}
+            </details>` : ''}
+          </section>`;
+        }).join('')}
       </div>
       <div class="follow-up-actions">
         <p>Your answers refine the thesis and reading matches.</p>
-        ${state.updatingAnswers && !state.refining ? button('Stop', 'x', 'stop') :
-          '<button class="button primary" type="submit">' + svg('sparkles') + '<span>Update outline</span></button>'}
+        <div class="thesis-controls">
+          ${button('Next step', null, 'thesis-next', 'secondary', active === outline.questions.at(-1).id ? 'hidden' : '')}
+          ${state.updatingAnswers && !state.refining ? button('Stop', 'x', 'stop') :
+            '<button class="button primary" type="submit">' + svg('sparkles') + '<span>Update outline</span></button>'}
+        </div>
         ${state.updatingAnswers && !state.refining ? progressMarkup('outline') : ''}
       </div>
     </form>
@@ -271,6 +308,7 @@ function selectQuestion(tab, focus = false) {
     option.tabIndex = option === tab ? 0 : -1;
     document.getElementById(option.getAttribute('aria-controls')).hidden = option !== tab;
   }
+  tab.closest('form').querySelector('[data-action="thesis-next"]').hidden = tab === tabs[tabs.length - 1];
   if (focus) tab.focus();
 }
 
@@ -994,6 +1032,22 @@ document.addEventListener('click', async event => {
       break;
     case 'language': showLanguage(); break;
     case 'question': selectQuestion(trigger); break;
+    case 'thesis-guide': {
+      const guide = document.getElementById('outline-questions');
+      if (!guide) break;
+      guide.open = true;
+      guide.scrollIntoView({ block: 'start' });
+      guide.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
+      break;
+    }
+    case 'thesis-next': {
+      const next = trigger.closest('form').querySelector('[role="tab"][aria-selected="true"]')?.nextElementSibling;
+      if (next) {
+        selectQuestion(next, true);
+        document.getElementById(next.getAttribute('aria-controls')).scrollIntoView({ block: 'nearest' });
+      }
+      break;
+    }
     case 'stop': outlineController?.abort(); break;
     case 'library-view': route('library'); break;
     case 'upload-library': route('library'); document.querySelector('#pdf-input')?.click(); break;
