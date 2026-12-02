@@ -22,7 +22,7 @@ function linkEvidence(text, labels) {
 
 function evidenceMarkup(item, labels) {
   const pageInfo = 'PDF page ' + item.page
-    + (item.locator.provisional ? '' : ' · citation page ' + item.locator.value);
+    + (item.locator.provisional ? '' : (item.locator.section ? ' · section ' : ' · citation page ') + item.locator.value);
   const source = item.driveId
     ? '<a class="source-link" href="https://drive.google.com/file/d/' + encodeURIComponent(item.driveId) + '/view" target="_blank" rel="noopener noreferrer">Open source PDF</a>'
     : '';
@@ -45,6 +45,7 @@ function evidenceMarkup(item, labels) {
 }
 
 function reportHTML(outline, sections, bibliography, coverage) {
+  const thesis = outline.synthesis?.thesis || outline.workingThesis;
   const labels = new Set(sections.flatMap(section => section.evidence.map(item => item.label)));
   const contents = sections.map((section, index) => '<li><a href="#section-' + (index + 1) + '">' + escape(section.title) + '</a></li>').join('');
   const bibliographyBlock = bibliography.length
@@ -57,7 +58,7 @@ function reportHTML(outline, sections, bibliography, coverage) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>Margin · ARCH 602 Essay Outline</title>
+<title>Margin by Dr. Fixboi · ARCH 602 Essay Outline</title>
 <style>
 @font-face { font-family: 'Instrument Serif'; src: url('${serifFont}') format('woff2'); font-display: swap; }
 @font-face { font-family: 'DM Sans'; src: url('${sansFont}') format('woff2'); font-weight: 100 1000; font-display: swap; }
@@ -66,14 +67,14 @@ ${styles}
 </head>
 <body>
 <main class="report">
-  <div class="masthead"><span class="brand"><span class="brand-mark" aria-hidden="true">M</span>Margin.</span>
+  <div class="masthead"><span class="brand"><span class="brand-mark" aria-hidden="true">M</span><span>Margin.<small>by Dr. Fixboi</small></span></span>
     <button class="print-button" id="print-report" type="button">Print / Save PDF</button></div>
   <header class="hero">
     <p class="kicker">ARCH 602 · DESIGN THEORY ESSAY</p>
     <h1>Essay outline</h1>
     <div class="focus">
       <div><h2>Research focus</h2><p>${escape(outline.query)}</p></div>
-      ${outline.synthesis?.thesis ? '<div class="thesis"><h2>Working thesis to test</h2><p>' + linkEvidence(outline.synthesis.thesis, labels) + '</p></div>' : ''}
+      ${thesis ? '<div class="thesis"><h2>Working thesis to test</h2><p>' + linkEvidence(thesis, labels) + '</p></div>' : ''}
     </div>
   </header>
   <section aria-label="Assignment coverage">
@@ -88,7 +89,9 @@ ${styles}
   ${sections.map((section, index) => `<section class="outline-section panel" id="section-${index + 1}">
     <div class="section-plan">
       <header class="section-heading"><span class="section-number">${String(index + 1).padStart(2, '0')}</span><div><h2>${escape(section.title)}</h2><small>${escape(section.range)}</small></div></header>
-      <p>${escape(section.prompt)}</p><p class="writing-move">${linkEvidence(section.move, labels)}</p>
+      ${section.answer ? '<p class="writing-move"><strong>' + escape(section.answer.label) + '</strong><br>' + escape(section.answer.text).replace(/\n/g, '<br>') + '</p>'
+        : '<p>' + escape(section.question || section.prompt) + '</p>'}
+      ${section.move ? '<p class="writing-move">' + linkEvidence(section.move, labels) + '</p>' : ''}
     </div>
     ${section.evidence.length ? section.evidence.map(item => evidenceMarkup(item, labels)).join('') :
       index > 0 && index < 4 ? '<p class="muted">Look for a passage that supports this writing move.</p>' : ''}
@@ -109,6 +112,7 @@ export async function prepareOutlineReport(outline, readings, progress, signal) 
   let number = 0;
   const sections = outline.sections.map((section, sectionIndex) => ({
     ...section,
+    question: outline.questions?.find(question => question.section === sectionIndex)?.question,
     move: outline.synthesis?.moves?.[sectionIndex] || section.task,
     evidence: section.evidence.flatMap((passage, index) => {
       const reading = sources.get(passage.readingId);
@@ -123,9 +127,11 @@ export async function prepareOutlineReport(outline, readings, progress, signal) 
       bibliography.set(workKey, formats[2]);
       const label = 'S' + (sectionIndex + 1) + 'P' + (index + 1);
       const missing = missingFields(reading.meta);
-      const warning = missing.length ? 'Check publication details. Missing ' + missing.join(', ') + '.'
-        : locator.provisional ? 'Confirm the printed page number for this citation.'
-          : !reading.meta.confirmed ? 'Check publication details against the original PDF.' : '';
+      const warning = [
+        missing.length ? 'Check publication details. Missing ' + missing.join(', ') + '.' : '',
+        locator.provisional ? 'Confirm the printed page number for this citation.' : '',
+        !missing.length && !reading.meta.confirmed && !locator.provisional ? 'Check publication details against the original PDF.' : '',
+      ].filter(Boolean).join(' ');
       return [{
         label, number: ++number, reading, locator, formats, note, bounds, lines, warning,
         page: page.number, ocr: page.ocr, fileName: reading.fileName, driveId: reading.driveId,

@@ -21,6 +21,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
 .masthead { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
 .brand { display: inline-flex; align-items: center; gap: 9px; font-size: 1.45rem; font-weight: 750; letter-spacing: -.055em; }
 .brand-mark { display: inline-block; text-align: center; width: 34px; height: 34px; background: var(--lime); border-radius: 8px; font: 1.32rem/34px var(--serif); }
+.brand small { display: block; color: #5f6346; font-size: .65rem; font-weight: 680; letter-spacing: .045em; }
 .print-button { background: var(--lime); border: 1px solid #d2e866; border-radius: 8px; color: var(--ink); padding: 7px 13px; min-height: 38px; font: 690 .88rem 'DM Sans', system-ui, sans-serif; cursor: pointer; }
 .print-button:hover { background: #d0eb52; }
 .hero { background: #e9e1f8; border: 1px solid #dcd1f2; border-radius: 14px; padding: clamp(19px, 4vw, 35px); }

@@ -204,7 +204,7 @@ async function recognizePdf(worker, reading, progress) {
 }
 
 export function pageLocator(reading, page, region) {
-  const { firstPdfPage, firstPrintPage, pagesPerSheet } = reading.meta;
+  const { firstPdfPage, firstPrintPage, pagesPerSheet, numberedSections } = reading.meta;
   const center = region ? (region.left + region.right) / 2 : 0.5;
   if (firstPdfPage && firstPrintPage && page.number >= Number(firstPdfPage)) {
     const stride = Number(pagesPerSheet) === 2 ? 2 : 1;
@@ -217,7 +217,7 @@ export function pageLocator(reading, page, region) {
     if (numbers.length) return { value: numbers[0].value, basis: 'Detected printed page number · check the scanned spread' };
   }
   if (page.label && page.label !== String(page.number)) {
-    const value = page.label.replace(/^p(?:age)?\.?\s+(?=\d|[ivxlcdm]+$)/i, '');
+    const value = page.label.replace(/^p(?:age)?\.?\s+(?=\d|[ivxlcdm]+$)/i, '').replace(/^\[(\d+)\]$/, '$1');
     return { value, basis: 'Embedded PDF page label' };
   }
   if (reading.detectedOffset !== null && reading.detectedOffset !== undefined) {
@@ -227,6 +227,19 @@ export function pageLocator(reading, page, region) {
     }
   }
   if (page.printCandidate) return { value: page.printCandidate, basis: 'Detected printed page number' };
+  if (numberedSections && region) {
+    let heading;
+    for (const source of reading.pages) {
+      if (source.number > page.number) break;
+      for (const line of source.lines) {
+        const text = line.text.trim();
+        if (!/^(?:[IVX]{1,4}|PREFACE|EPILOGUE)$/.test(text)) continue;
+        if (source.number < page.number || line.top <= region.top) heading = text;
+        else if (line.top < region.bottom) heading = undefined;
+      }
+    }
+    if (heading && /^[IVX]+$/.test(heading)) return { value: heading, basis: 'Section heading in the supplied text', section: true };
+  }
   return { value: String(page.number), basis: 'PDF page position · check the printed number', provisional: true };
 }
 

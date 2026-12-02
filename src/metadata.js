@@ -1,3 +1,5 @@
+import { identifyEdition } from './source-editions.js';
+
 const normalize = value => String(value ?? '').replace(/\s+/g, ' ').trim();
 
 export function coverMetadata(pages) {
@@ -49,6 +51,7 @@ export function initialMetadata(fileName, info, pages, supplied) {
     assigned: true,
     session: '',
     ...cover,
+    ...identifyEdition(fileName, pages),
     ...supplied,
     confirmed: false,
   };

@@ -8,6 +8,7 @@ const names = value => trim(value).split(/\s*;\s*/).filter(Boolean);
 const yearOr = (meta, fallback) => trim(meta.year) || fallback;
 const segments = (...items) => items.filter(Boolean).flatMap(item => typeof item === 'string' ? [{ text: item }] : [{ text: item[0], style: item[1] }]).filter(item => item.text);
 const noun = value => trim(value).replace(/[.]+$/, '');
+const period = value => value && (value.endsWith('.') ? value : value + '.');
 const range = value => trim(value).replace(/(\d)\s*[-–]\s*(?=\d)/g, '$1–');
 
 function person(name) {
@@ -99,7 +100,7 @@ export function citationFormats(meta, locator) {
   const publisher = noun(meta.publisher);
   const url = link(meta);
   const pages = range(meta.publicationPages);
-  const page = locator?.value;
+  const page = locator?.provisional ? undefined : locator?.section ? 'sec. ' + locator.value : locator?.value;
   const volume = trim(meta.volume);
   const issue = trim(meta.issue);
   const volIssue = join([volume, issue && 'no. ' + issue]);
@@ -119,17 +120,17 @@ export function citationFormats(meta, locator) {
     const journal = container ? italic(container) : null;
     const journalNote = (volIssue ? (volume ? ' ' : ', ') + volIssue : '') + ' (' + issueDate + ')';
     first = segments(author && author + ', ', footTitle, translatorNote, ' ', journal, journalNote, page && ': ' + page, url && ', ' + url, '.');
-    bibliography = segments(authorBib && authorBib + '. ', bibliographyTitle, translatorBib, ' ', journal, journalNote, pages && ': ' + pages, '.', url && ' ' + url + '.');
+    bibliography = segments(authorBib && period(authorBib) + ' ', bibliographyTitle, translatorBib, ' ', journal, journalNote, pages && ': ' + pages, '.', url && ' ' + url + '.');
     apa = segments(authorApa && authorApa + ' ', '(' + year + '). ', apaTitle + '. ', journal, volume && ', ', italic(volume), issue && '(' + issue + ')', pages && ', ' + pages, '.', url && ' ' + url);
     mla = segments(authorMla && authorMla + '. ', mediaTitle, mlaTranslator && ' ' + mlaTranslator + '.', ' ', journal, join([volume && 'vol. ' + volume, issue && 'no. ' + issue, trim(meta.year), pages && 'pp. ' + pages, url], ', ').replace(/^./, ch => ', ' + ch), '.');
   } else if (!isBook) {
     first = segments(author && author + ', ', footTitle, translatorNote, ' in ', italic(container), editors && ', ed. ' + editors, edition && ', ' + edition, ' (' + publication + ')', page && ', ' + page, url && ', ' + url, '.');
-    bibliography = segments(authorBib && authorBib + '. ', bibliographyTitle, translatorBib, ' In ', italic(container), editors && ', edited by ' + editors, edition && ', ' + edition, pages && ', ' + pages, '. ', publication + '.', url && ' ' + url + '.');
+    bibliography = segments(authorBib && period(authorBib) + ' ', bibliographyTitle, translatorBib, ' In ', italic(container), editors && ', edited by ' + editors, edition && ', ' + edition, pages && ', ' + pages, '. ', period(publication), url && ' ' + url + '.');
     apa = segments(authorApa && authorApa + ' ', '(' + year + '). ', apaTitle + '. In ', editorsApa && editorsApa + editorTitle, italic(container), (edition || pages) && ' (' + join([edition, pages && 'pp. ' + pages]) + ')', '.', publisher && ' ' + publisher + '.', url && ' ' + url);
     mla = segments(authorMla && authorMla + '. ', mediaTitle, ' ', italic(container), ', ' + join([editors && 'edited by ' + editors, mlaTranslator, edition, publisher, trim(meta.year), pages && 'pp. ' + pages, url]), '.');
   } else {
     first = segments(author && author + ', ', footTitle, translators && ', trans. ' + translators, edition && ', ' + edition, ' (' + publication + ')', page && ', ' + page, url && ', ' + url, '.');
-    bibliography = segments(authorBib && authorBib + '. ', bibliographyTitle, '.', translatorBib, ' ', edition && edition + '. ', publication + '.', url && ' ' + url + '.');
+    bibliography = segments(authorBib && period(authorBib) + ' ', bibliographyTitle, '.', translatorBib, ' ', edition && edition + '. ', period(publication), url && ' ' + url + '.');
     apa = segments(authorApa && authorApa + ' ', '(' + year + '). ', italic(apaTitle), edition && ' (' + edition + ')', '.', publisher && ' ' + publisher + '.', url && ' ' + url);
     mla = segments(authorMla && authorMla + '. ', italic(title), (edition || publisher || trim(meta.year) || url || mlaTranslator) && '. ' + join([mlaTranslator, edition, publisher, trim(meta.year), url]), '.');
   }
@@ -139,7 +140,7 @@ export function citationFormats(meta, locator) {
     { label: 'Chicago shortened note', group: 'Chicago 17', segments: segments(authorShort && authorShort + ', ', isBook ? italic(titleShort) : quoted(titleShort + (page ? ',' : '.')), isBook && page ? ', ' : page && ' ', page, (page || isBook) && '.') },
     { label: 'Chicago bibliography', group: 'Chicago 17', segments: bibliography },
     { label: 'APA reference', group: 'APA 7', segments: apa },
-    { label: 'APA in-text', group: 'APA 7', segments: segments('(' + join([names(meta.authors).length > 2 ? person(names(meta.authors)[0]).family + ' et al.' : combine(names(meta.authors).map(name => person(name).family), '&') || titleShort, year, page && 'p. ' + page]) + ')') },
+    { label: 'APA in-text', group: 'APA 7', segments: segments('(' + join([names(meta.authors).length > 2 ? person(names(meta.authors)[0]).family + ' et al.' : combine(names(meta.authors).map(name => person(name).family), '&') || titleShort, year, page && (locator.section ? 'Section ' + locator.value : 'p. ' + page)]) + ')') },
     { label: 'MLA works cited', group: 'MLA 9', segments: mla },
     { label: 'MLA in-text', group: 'MLA 9', segments: segments('(' + join([names(meta.authors).length > 2 ? person(names(meta.authors)[0]).family + ' et al.' : combine(names(meta.authors).map(name => person(name).family), 'and') || titleShort, page], ' ') + ')') },
   ];

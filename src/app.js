@@ -16,6 +16,7 @@ import { courseCatalogURL, loadCourseReadings, saveCourseMetadata, CourseUnlockE
 import { cleanQuery, candidateKey, outlineCoverage, searchPassages, searchHighlights } from './outline.js';
 import { rankByMeaning, addSynthesis } from './language.js';
 import { requestWorker, withTimeout } from './workers.js';
+import { identifyEdition } from './source-editions.js';
 
 const icons = { LayoutPanelTop, LibraryBig, Quote, Search, FileText,
   CircleHelp, Plus, Sparkles, Check, BookOpen, Upload, Settings2, X, Image, Copy,
@@ -35,6 +36,7 @@ const views = [
 const state = {
   view: views.some(([id]) => id === urlView) ? urlView : 'workspace',
   readings: [], prompt: initial.prompt || '', outline: initial.outline || null,
+  followUp: initial.followUp || null, answerPanelOpen: true,
   language: initial.language || 'synthesis', citationStyle: initial.citationStyle || 'Chicago 17',
   loaded: false, courseLocked: false, courseError: '', menu: false, search: '', results: [], busy: '', working: false, refining: false, uploading: false,
 };
@@ -50,11 +52,12 @@ let captureURL;
 let modalFormats = [];
 let modalState;
 let outlineController;
+let outlineJob;
 let exportController;
 let reportURL;
 
 function persist() {
-  const ok = saveDraft({ prompt: state.prompt, outline: state.outline, language: state.language, citationStyle: state.citationStyle });
+  const ok = saveDraft({ prompt: state.prompt, outline: state.outline, followUp: state.followUp, language: state.language, citationStyle: state.citationStyle });
   if (!ok) notify('Browser storage is full or unavailable. The draft is open for this session.');
 }
 
@@ -86,13 +89,15 @@ function route(view) {
 
 function render() {
   const previousInput = document.activeElement?.id;
-  const selection = previousInput === 'research-prompt' ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+  const selection = previousInput === 'research-prompt' || previousInput?.startsWith('outline-answer-')
+    ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+  state.answerPanelOpen = document.getElementById('outline-questions')?.open ?? state.answerPanelOpen;
   const current = views.find(([view]) => view === state.view);
   app.innerHTML = `
     <div class="shell">
       <aside class="sidebar ${state.menu ? 'sidebar-open' : ''}" aria-label="Workspace navigation">
-        <a class="brand" href="#workspace" data-nav="workspace" aria-label="Margin essay workspace">
-          <img src="./margin.svg" alt="" width="40" height="40"><span>Margin<span class="brand-period">.</span></span>
+        <a class="brand" href="#workspace" data-nav="workspace" aria-label="Margin by Dr. Fixboi, essay workspace">
+          <img src="./margin.svg" alt="" width="40" height="40"><span class="brand-name">Margin<span class="brand-period">.</span><small>by Dr. Fixboi</small></span>
         </a>
         <div class="course-mark">ARCH 602 <span></span> FALL 2026</div>
         <nav class="nav">${views.map(([id, label, name]) => `
@@ -114,6 +119,7 @@ function render() {
             <span>Workspace</span>${svg('chevron-right')}<strong>${current[1]}</strong>
           </div>
           <div class="top-actions">
+            <span class="mobile-brand">Dr. Fixboi</span>
             <span class="date">${svg('calendar-days')} Due Dec 9, 2026</span>
             <button type="button" class="icon-button top-help" data-action="brief" aria-label="Open assignment brief" title="Assignment brief">${svg('circle-help')}</button>
           </div>
@@ -123,7 +129,7 @@ function render() {
     </div>`;
   iconize(app);
   if (selection) {
-    const input = document.querySelector('#research-prompt');
+    const input = document.getElementById(previousInput);
     input?.focus({ preventScroll: true });
     input?.setSelectionRange(...selection);
   }
@@ -187,25 +193,45 @@ function empty(icon, title, copy, action = '') {
 function outlineMarkup() {
   const outline = state.outline;
   const coverage = outlineCoverage(outline, state.readings);
+  const thesis = outline.synthesis?.thesis || outline.workingThesis;
   const changed = outline.readingIds.length !== state.readings.length || outline.readingIds.some(id => !getReading(id));
   return `
     <div class="outline-focus panel">
       <div class="section-icon olive">${svg('sparkles')}</div>
-      <div><h3>${outline.synthesis ? 'Working thesis to test' : 'Research focus'}</h3><p>${escape(outline.synthesis?.thesis || outline.query)}</p>
-      ${outline.synthesis ? '<small>Based on your prompt · verify interpretations against the linked passages</small>' : ''}</div>
+      <div><h3>${thesis ? 'Working thesis to test' : 'Research focus'}</h3><p>${escape(thesis || outline.query)}</p>
+      ${thesis ? '<small>Use the follow-up questions to refine it.</small>' : ''}</div>
     </div>
     ${changed ? '<p class="callout">' + svg('triangle-alert') + ' Your library has changed. Generate the outline again to include new or removed readings.</p>' : ''}
     ${coverage.assigned < 8 || coverage.sessions.length !== 3 ? '<p class="callout">' + svg('triangle-alert') + ' This outline cites ' + coverage.assigned + ' assigned ' + (coverage.assigned === 1 ? 'reading' : 'readings') + ' across ' + coverage.sessions.length + ' tagged ' + (coverage.sessions.length === 1 ? 'session' : 'sessions') + (coverage.untagged ? '. ' + coverage.untagged + ' cited readings still need a session tag.' : '.') + '</p>' : ''}
+    ${outline.questions?.length ? followUpMarkup(outline) : ''}
     ${outline.sections.map((section, index) => {
       const evidence = section.evidence.filter(item => getReading(item.readingId));
+      const move = outline.synthesis?.moves?.[index] || section.task;
       return `<article class="panel outline-section">
         <header><span class="outline-index">${formatNumber(index + 1)}</span><div><h3>${section.title}</h3><p>${section.range}</p></div></header>
-        <p>${escape(section.prompt)}</p>
-        <p class="writing-move">${escape(outline.synthesis?.moves[index] || section.task)}</p>
+        ${section.answer ? '<div class="outline-answer"><strong>' + escape(section.answer.label) + '</strong><p>' + escape(section.answer.text) + '</p></div>'
+          : '<p>' + escape(section.prompt) + '</p>'}
+        ${move ? '<p class="writing-move">' + escape(move) + '</p>' : ''}
         ${evidence.length ? '<div class="section-evidence">' + evidence.map(item => evidenceCard(item, 'outline', 'S' + (index + 1) + 'P' + (section.evidence.indexOf(item) + 1))).join('') + '</div>' :
           index > 0 && index < 4 ? '<p class="no-evidence">Look for a passage that supports this move before drafting this section.</p>' : ''}
       </article>`;
     }).join('')}`;
+}
+
+function followUpMarkup(outline) {
+  const answers = state.followUp?.query === outline.query ? state.followUp.answers : {};
+  const count = outline.questions.filter(({ id }) => answers[id]?.trim()).length;
+  return `<details class="panel follow-up" id="outline-questions" ${state.answerPanelOpen ? 'open' : ''}>
+    <summary><strong>Develop your outline</strong><span>${count ? count + ' answered' : 'Follow-up questions'}</span></summary>
+    <form id="follow-up-form">
+      <p>Answer any questions that help. Updating the outline adds your answers to the relevant sections and rematches the readings.</p>
+      <div class="follow-up-fields">${outline.questions.map(({ id, label, question }) => `
+        <label class="field" for="outline-answer-${id}"><strong>${escape(label)}</strong><span>${escape(question)}</span>
+          <textarea id="outline-answer-${id}" name="${id}" rows="3" maxlength="1800">${escape(answers[id] || '')}</textarea>
+        </label>`).join('')}</div>
+      <button class="button primary" type="submit">Update outline</button>
+    </form>
+  </details>`;
 }
 
 function markedText(text, query) {
@@ -241,7 +267,7 @@ function evidenceCard(item, collection, label = '') {
     <span><strong>${label ? '<small>' + label + '</small> ' : ''}${escape(readingTitle(reading))}</strong>
     <span class="excerpt">${markedText(item.text, collection === 'search' ? state.search : '')}</span>
     ${use ? '<span class="evidence-use">' + escape(use) + '</span>' : ''}
-    <span class="evidence-location">PDF page ${item.page}${item.semantic ? ' · semantic match' : ''}${item.terms?.length ? ' · ' + escape(item.terms.slice(0, 4).join(', ')) : ''}</span></span>
+    <span class="evidence-location">PDF page ${item.page}${item.semantic ? ' · semantic match' : ''}</span></span>
     ${svg('chevron-right')}
   </button>`;
 }
@@ -345,7 +371,7 @@ function showBrief() {
 function showLanguage() {
   showModal('Language settings', 'OUTLINE BUILDER', `
     <form id="language-form" class="dialog-form">
-      <label class="radio-option"><input type="radio" name="language" value="synthesis" ${state.language === 'synthesis' ? 'checked' : ''}><span><strong>Semantic matching and synthesis</strong><small>Find related ideas and draft a working thesis with the browser’s writing model when available. On desktop, Qwen 2.5 on WebGPU is also available and can require a large first download.</small></span></label>
+      <label class="radio-option"><input type="radio" name="language" value="synthesis" ${state.language === 'synthesis' ? 'checked' : ''}><span><strong>Semantic matching and source connections</strong><small>Find related passages and connect them to your ideas with an on-device language model when available. Desktop WebGPU can require a large first download.</small></span></label>
       <label class="radio-option"><input type="radio" name="language" value="semantic" ${state.language === 'semantic' ? 'checked' : ''}><span><strong>Semantic matching</strong><small>Find related passages by meaning with a downloadable language model, then organize them around the assignment.</small></span></label>
       <label class="radio-option"><input type="radio" name="language" value="keywords" ${state.language === 'keywords' ? 'checked' : ''}><span><strong>Keyword matching</strong><small>Use matching words and architecture concepts without downloading a model.</small></span></label>
       <p class="form-hint">The models run on your device. Your prompt and readings stay in this browser.</p>
@@ -426,7 +452,7 @@ async function showEvidence(item, { full = false, highlighted = true, query = ''
   captureURL = undefined;
   showModal(readingTitle(reading), 'SOURCE EVIDENCE', `
     <div class="evidence-body">
-      <div class="proof-header"><div><strong>PDF page ${item.page} · citation page ${escape(locator.value)}</strong><p>${escape(locator.basis)}${page.ocr ? ' · OCR transcript' : ''}</p></div>
+      <div class="proof-header"><div><strong>PDF page ${item.page}${locator.provisional ? '' : (locator.section ? ' · section ' : ' · citation page ') + escape(locator.value)}</strong><p>${escape(locator.basis)}${page.ocr ? ' · OCR transcript' : ''}</p></div>
       ${button(full ? 'Passage crop' : 'Full page', 'panel-top', 'toggle-capture', 'secondary')}</div>
       <figure class="proof-image" id="proof-image"><p role="status">Rendering the original PDF…</p></figure>
       <div class="proof-actions">${button(highlighted ? 'Hide highlights' : 'Show highlights', null, 'toggle-highlight', 'secondary', 'aria-pressed="' + highlighted + '"')}
@@ -557,6 +583,7 @@ async function buildOutline() {
   }
   const readings = [...state.readings];
   const language = state.language;
+  const answers = state.followUp?.query === query ? { ...state.followUp.answers } : {};
   outlineController = new AbortController();
   const { signal } = outlineController;
   state.working = true;
@@ -568,8 +595,9 @@ async function buildOutline() {
     worker = new Worker(new URL('./outline-worker.js', import.meta.url), { type: 'module' });
     const library = readings.map(({ id, meta, pages, course }) => ({ id, meta, pages, course }));
     let outline = await withTimeout(signal, 45000, 'Building the outline timed out.', taskSignal =>
-      requestWorker(worker, { query, readings: library }, taskSignal));
+      requestWorker(worker, { query, readings: library, answers }, taskSignal));
     state.outline = outline;
+    if (state.followUp?.query !== query) state.followUp = { query, answers };
     state.refining = language !== 'keywords';
     persist();
     if (state.view === 'workspace') {
@@ -578,11 +606,11 @@ async function buildOutline() {
     }
     if (language !== 'keywords') {
       try {
-        const semantic = await rankByMeaning(query, readings, status, signal);
+        const semantic = await rankByMeaning(query, readings, status, signal, answers);
         if (semantic.length) {
           status('Updating the outline with related passages…');
           outline = await withTimeout(signal, 45000, 'Updating the outline timed out.', taskSignal =>
-            requestWorker(worker, { query, semantic }, taskSignal));
+            requestWorker(worker, { query, semantic, answers }, taskSignal));
           state.outline = outline;
           persist();
           if (state.view === 'workspace') render();
@@ -603,7 +631,7 @@ async function buildOutline() {
         }
       } catch {
         if (signal.aborted) return;
-        messages.push('The outline includes source evidence and writing prompts. The on-device writing model was unavailable.');
+        messages.push('The outline includes source evidence and follow-up questions. The on-device model was unavailable.');
       }
     }
     if (!signal.aborted && messages.length) notify(messages.join(' '));
@@ -631,10 +659,14 @@ function exportMarkdown() {
   if (!outline) return;
   getPdf().then(({ pageLocator, passageBounds }) => {
     const lines = ['# ARCH 602 Design Theory Essay Outline', '', 'Research prompt: ' + outline.query, ''];
-    if (outline.synthesis) lines.push('Working thesis: ' + outline.synthesis.thesis, '');
+    const thesis = outline.synthesis?.thesis || outline.workingThesis;
+    if (thesis) lines.push('Working thesis: ' + thesis, '');
     const bibliography = new Map();
     for (const [index, section] of outline.sections.entries()) {
-      lines.push('## ' + (index + 1) + '. ' + section.title + ' (' + section.range + ')', '', section.prompt, '', outline.synthesis?.moves[index] || section.task, '');
+      lines.push('## ' + (index + 1) + '. ' + section.title + ' (' + section.range + ')', '');
+      lines.push(section.answer ? '**' + section.answer.label + '**\n\n' + section.answer.text : section.prompt, '');
+      const move = outline.synthesis?.moves?.[index] || section.task;
+      if (move) lines.push(move, '');
       for (const item of section.evidence) {
         const reading = getReading(item.readingId);
         if (!reading) continue;
@@ -703,6 +735,12 @@ app.addEventListener('input', event => {
     state.prompt = event.target.value;
     saveDraft({ ...loadDraft(), prompt: state.prompt });
   }
+  if (event.target.form?.id === 'follow-up-form') {
+    const { query } = state.outline;
+    if (state.followUp?.query !== query) state.followUp = { query, answers: {} };
+    state.followUp.answers[event.target.name] = event.target.value;
+    saveDraft({ ...loadDraft(), followUp: state.followUp });
+  }
 });
 
 app.addEventListener('change', async event => {
@@ -716,9 +754,19 @@ app.addEventListener('change', async event => {
   }
 });
 
-app.addEventListener('submit', event => {
+app.addEventListener('submit', async event => {
   event.preventDefault();
-  if (event.target.id === 'research-form') buildOutline();
+  if (event.target.id === 'research-form' && !state.working) outlineJob = buildOutline();
+  if (event.target.id === 'follow-up-form') {
+    if (state.outline.query !== cleanQuery(state.prompt)) {
+      return notify('Your research prompt has changed. Generate an outline for the new prompt first.');
+    }
+    if (state.working) {
+      outlineController?.abort();
+      await outlineJob;
+    }
+    if (!state.working) outlineJob = buildOutline();
+  }
   if (event.target.id === 'search-form') {
     state.search = event.target.querySelector('input').value.trim();
     state.results = searchPassages(state.search, state.readings);
@@ -907,7 +955,12 @@ window.addEventListener('popstate', () => {
 render();
 Promise.allSettled([loadCourseReadings(), allReadings()]).then(([course, local]) => {
   const builtIn = course.status === 'fulfilled' ? course.value : [];
-  const uploads = local.status === 'fulfilled' ? local.value.sort((a, b) => a.created - b.created) : [];
+  const uploads = local.status === 'fulfilled' ? local.value.sort((a, b) => a.created - b.created).map(reading => {
+    const edition = reading.meta.confirmed ? undefined : identifyEdition(reading.fileName, reading.pages);
+    return edition ? { ...reading, meta: { ...reading.meta, ...Object.fromEntries(Object.entries(edition).filter(([field]) =>
+      !reading.meta[field] || (field === 'title' && /^10\.4159/.test(reading.meta.title)) ||
+      (field === 'kind' && /^10\.4159/.test(reading.meta.title)))) } } : reading;
+  }) : [];
   if (course.status === 'rejected') {
     state.courseError = course.reason.message || 'Could not open the course library.';
     state.courseLocked = course.reason instanceof CourseUnlockError;

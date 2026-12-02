@@ -6,7 +6,7 @@ self.onmessage = async ({ data: { instructions, input } }) => {
     engine ??= await CreateMLCEngine('Qwen2.5-3B-Instruct-q4f16_1-MLC', {
       initProgressCallback: report => self.postMessage({ progress: report.text }),
     });
-    self.postMessage({ progress: 'Synthesizing the evidence…' });
+    self.postMessage({ progress: 'Connecting your ideas to the readings…' });
     const response = await engine.chat.completions.create({
       messages: [{ role: 'system', content: instructions }, { role: 'user', content: input }],
       temperature: 0.3,

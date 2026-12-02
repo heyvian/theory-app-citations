@@ -28,6 +28,9 @@ svg.lucide { width: 19px; height: 19px; stroke-width: 1.75; flex: 0 0 auto; }
 .brand { display: flex; width: fit-content; align-items: center; gap: 11px; margin-left: 11px; text-decoration: none; font-size: 1.65rem; font-weight: 750; letter-spacing: -.075em; }
 .brand img { display: block; border: 1px solid #d5ec61; border-radius: 10px; }
 .brand-period { color: #5f6f17; }
+.brand-name { line-height: 1; }
+.brand-name small { display: block; margin-top: 5px; color: #5f6346; font-size: .65rem; letter-spacing: .045em; font-weight: 680; }
+.mobile-brand { display: none; }
 .course-mark { color: var(--muted); margin: 41px 0 13px 12px; font-size: .71rem; font-weight: 750; letter-spacing: .13em; display: flex; align-items: center; gap: 8px; }
 .course-mark span { height: 3px; width: 3px; background: #74766b; border-radius: 50%; }
 .nav { display: grid; gap: 4px; }
@@ -117,6 +120,15 @@ textarea::placeholder, input::placeholder { color: #77796e; }
 .section-heading h2 { font-size: 1.22rem; }
 .refinement-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin-bottom: 13px; }
 .refinement-controls .inline-status { margin: 0; }
+.follow-up { margin-block: 14px; padding: 14px 16px; }
+.follow-up summary { cursor: pointer; }
+.follow-up summary span { color: var(--muted); font-size: .83rem; margin-left: 9px; }
+.follow-up form { margin-top: 12px; display: grid; gap: 12px; }
+.follow-up form > p { color: var(--muted); font-size: .87rem; }
+.follow-up-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px; }
+.follow-up-fields textarea { resize: vertical; width: 100%; }
+.follow-up form > button { justify-self: start; }
+.outline-answer p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .empty { background: #f9f9f5; border: 1px dashed #d6d8cc; border-radius: 12px; display: flex; align-items: center; flex-direction: column; justify-content: center; text-align: center; min-height: 158px; padding: 21px; gap: 7px; }
 .empty-icon { margin-bottom: 3px; }
 .empty h3 { font-size: .99rem; font-weight: 740; }
@@ -231,6 +243,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: #645489; width: 15px
   .sidebar.sidebar-open { display: flex; position: fixed; top: 57px; left: 0; width: 226px; height: calc(100dvh - 57px); box-shadow: 4px 8px 25px #24262025; padding: 14px; }
   .sidebar.sidebar-open .course-mark { margin-top: 21px; }
   .topbar { height: 57px; padding-inline: 13px; }
+  .mobile-brand { display: inline; font-size: .72rem; font-weight: 680; color: #5f6346; white-space: nowrap; }
   .menu-button { display: grid; width: 32px; height: 32px; }
   .content { padding: 17px 15px 30px; }
   .hero { min-height: 226px; padding: 21px; }

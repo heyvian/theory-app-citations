@@ -1,17 +1,19 @@
-const stop = new Set(('about according across after again also among an and another are around as ask be because been before being both but by can could describe did do does done each either enough etc for from had has have her here how i if in into is it its like may me might more most much my of on one or other our out over quite same several she should so some such than that the their them then there these they this those through to too under until use very was we were what when where whether which while who why will with would you your essay research question thesis argument architecture architectural design project theory framework should ideas want think explore explain discuss looking different example').split(' '));
+import { argumentGuidance, passageUse } from './argument.js';
+
+const stop = new Set(('about according across after again all also am among an and any another are around as ask at away be because become becomes been before being both but by can could describe did do does done down each either enough etc even ever few for from had has have he her here him his how i if in into is it its itself just less like may me might more most much must my near need neither no nor not now of off on once one only or other ought our out over own quite rather really remain same several she should since so some still such than that the their them then there these they this those through to too under until up upon us use very was we well were what whatever when where whether which while who whom whose why will with within without won would yet you your essay research question thesis argument architecture architectural design project theory framework ideas want think explore explain discuss looking different example').split(' '));
 const conceptGroups = [
   ['reuse', 'retrofit', 'adaptation', 'retention', 'repair', 'existing', 'demolition', 'conservation', 'preservation'],
   ['carbon', 'climate', 'emissions', 'energy', 'ecology', 'resource', 'sustainability', 'waste', 'extraction'],
   ['material', 'assembly', 'construction', 'fabrication', 'tectonic', 'detail', 'craft', 'structure'],
   ['care', 'maintenance', 'repair', 'stewardship', 'labor', 'labour', 'custodianship', 'interdependence'],
   ['public', 'collective', 'common', 'community', 'social', 'civic', 'participation', 'access'],
-  ['representation', 'drawing', 'mapping', 'diagram', 'image', 'notation', 'model', 'medium'],
+  ['representation', 'drawing', 'orthographic', 'orthographics', 'mapping', 'diagram', 'image', 'notation', 'model', 'medium', 'grid'],
   ['colonial', 'colonialism', 'decolonial', 'land', 'sovereignty', 'indigenous', 'settler', 'territory', 'extraction'],
   ['memory', 'history', 'historical', 'heritage', 'patina', 'trace', 'archive', 'tradition', 'continuity'],
   ['housing', 'domestic', 'dwelling', 'inhabit', 'household', 'home', 'shelter', 'tenure'],
   ['power', 'agency', 'authority', 'political', 'governance', 'institution', 'control', 'ownership'],
   ['threshold', 'boundary', 'edge', 'entrance', 'access', 'transition', 'entrance', 'permeability'],
-  ['experience', 'sensory', 'embodied', 'atmosphere', 'perception', 'body', 'sensation'],
+  ['experience', 'sensory', 'sound', 'audio', 'embodied', 'atmosphere', 'perception', 'body', 'sensation', 'occupation', 'habit'],
   ['type', 'typology', 'form', 'organization', 'morphology', 'plan', 'pattern', 'program'],
   ['machine', 'industry', 'industrial', 'production', 'manufacturing', 'mechanization', 'standardization', 'craft'],
   ['ornament', 'decoration', 'detail', 'pattern', 'surface', 'facade'],
@@ -55,18 +57,30 @@ const applicationCue = /\b(apply|applying|test|testing|case study|my (?:site|stu
 const tensionCue = /\b(but|while|whereas|however|tension|trade-off|counter\w*|compare|contrast|challenge|disagree|risks?|instead)\b/i;
 const criteriaCue = /\b(criteria|criterion|evaluat\w*|assess\w*|judg\w*|method\w*|measure\w*|decision-making)\b/i;
 
-export function interpretPrompt(query) {
+export function interpretPrompt(query, answers = {}) {
   const focus = cleanQuery(query);
+  const guidance = argumentGuidance(focus);
+  const responses = guidance.questions.flatMap(({ id }) => {
+    const text = answers[id]?.trim().slice(0, 1800);
+    return text ? [{ text, role: id === 'reflection' ? 'tension' : id, answer: true }] : [];
+  });
+  const evidencePrompt = [focus, ...responses.map(({ text }) => text)].join('\n\n');
   const clauses = focus.split(/\s*[\n;]+\s*|(?<=[.!?])\s+|\s+(?=(?:but|whereas|however|then)\b)/i)
     .map(part => part.replace(/^[,\s]+|[,\s]+$/g, ''))
     .filter(part => subjectWords(part).length >= 2);
-  const facets = [...new Set(clauses)].slice(0, 5).map(text => {
+  const classified = [...new Set(clauses)].map(text => {
     const role = applicationCue.test(text) ? 'application' :
       tensionCue.test(text) ? 'tension' : criteriaCue.test(text) ? 'criteria' : 'position';
     return { text, role };
   });
-  const searches = new Map([[focus, facets.find(facet => facet.text === focus)?.role]]);
-  for (const { text, role } of facets) searches.set(text, role);
+  const facets = [...new Set([
+    ...responses,
+    ...['position', 'tension', 'criteria', 'application'].map(role => classified.find(facet => facet.role === role)).filter(Boolean),
+    ...classified,
+  ])].slice(0, 8);
+  const searches = new Map([[focus.slice(0, 720), facets.find(facet => facet.text === focus)?.role]]);
+  for (const { text, role } of responses) searches.set(text.slice(0, 720), role);
+  for (const { text, role } of guidance.searches || []) searches.set(text, role);
   for (const { text, role } of facets) {
     if (role !== 'tension') continue;
     const pair = text.match(/\bcompare\s+(.+?)\s+(?:with|and|against)\s+(.+)/i);
@@ -75,8 +89,9 @@ export function interpretPrompt(query) {
       searches.set(pair[2], role);
     }
   }
+  for (const { text, role } of facets) searches.set(text.slice(0, 720), role);
   const queries = [...searches].slice(0, 6);
-  return { focus, facets, searches: queries.map(([text]) => text), searchRoles: queries.map(([, role]) => role) };
+  return { focus, evidencePrompt, facets, guidance, searches: queries.map(([text]) => text), searchRoles: queries.map(([, role]) => role) };
 }
 
 export function passageText(page, start, end) {
@@ -135,15 +150,6 @@ export function retrievalPool(query, readings) {
   });
 }
 
-const designTests = [
-  [/\b(reus\w*|demolition|retention|retrofit|carbon|conservation|repair)\b/i, 'Compare retaining one structural bay with replacing it. Draw the two options at the same scale and compare retained material, new work, and the ways each option can accommodate future change.'],
-  [/\b(public|community|access|participat\w*|civic|threshold|entrance|commons)\b/i, 'Compare two entrances or ground-floor layouts. Trace who can enter, pause, gather, or pass through at different times, then identify what each layout makes possible.'],
-  [/\b(material\w*|fabricat\w*|ornament|craft|machine|tectonic\w*|industrial\w*)\b/i, 'Draw one junction in two ways. Compare what each detail asks of labor, available fabrication methods, maintenance, and the experience of the assembly.'],
-  [/\b(drawing|diagram|representation|mapping|image|media|digital|virtual)\b/i, 'Represent the same site or proposal through two drawing methods. Identify a design decision that changes when one representation makes a condition easier to see.'],
-  [/\b(housing|domestic|home|dwelling|tenure|inhabit\w*)\b/i, 'Draw two arrangements of shared and private space for the same users. Compare how each lets occupants adapt rooms, manage privacy, and share resources over time.'],
-  [/\b(memory|history|heritage|colonial\w*|land|tradition|archive)\b/i, 'Choose one site feature or existing trace. Compare retaining it in place with removing or relocating it, and explain whose use or account of the site each version foregrounds.'],
-];
-
 function chooseSessions(pool, sessionByReading, workByReading) {
   const scores = new Map();
   for (const candidate of pool) {
@@ -161,10 +167,24 @@ function chooseSessions(pool, sessionByReading, workByReading) {
   return new Set(ranked.slice(0, 3).map(entry => entry.session));
 }
 
-export function generateOutline(query, readings, semantic = []) {
-  const intent = interpretPrompt(query);
-  const focus = intent.focus;
-  const { terms, related } = concepts(focus);
+const normalizedProse = text => text.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+function repeatsResearchPrompt(reading, prompt) {
+  if (reading.course || reading.meta.assigned || reading.meta.confirmed || prompt.length < 240) return false;
+  const lines = [...new Set(reading.pages.slice(0, 2).flatMap(page => page.lines)
+    .map(line => normalizedProse(line.text)).filter(text => text.length >= 48))];
+  const matched = lines.filter(text => prompt.includes(text));
+  const sum = items => items.reduce((length, text) => length + text.length, 0);
+  return matched.length >= 3 && sum(matched) > Math.min(prompt.length, sum(lines)) * 0.45;
+}
+
+export function generateOutline(query, readings, semantic = [], answers = {}) {
+  const intent = interpretPrompt(query, answers);
+  const { focus, guidance, evidencePrompt } = intent;
+  const readingIds = readings.map(reading => reading.id);
+  const promptText = normalizedProse(focus);
+  readings = readings.filter(reading => !repeatsResearchPrompt(reading, promptText));
+  const { terms, related } = concepts(evidencePrompt);
   const facets = intent.facets.map(facet => ({ ...facet, terms: concepts(facet.text).terms }));
   const assignmentRoles = [
     ['position', 'tension'], ['criteria', 'tension'], ['application', 'criteria'],
@@ -172,11 +192,12 @@ export function generateOutline(query, readings, semantic = []) {
   function matchIntent(passageWords) {
     return facets.map(facet => ({
       role: facet.role,
+      answer: facet.answer,
       hits: [...facet.terms].filter(([key]) => passageWords.has(key)).map(([, term]) => term),
     })).filter(facet => facet.hits.length);
   }
-  const rawTerms = new Set(words(focus, false).map(word => word.raw));
-  const focusTitle = focus.toLocaleLowerCase();
+  const rawTerms = new Set(words(evidencePrompt, false).map(word => word.raw));
+  const focusTitle = evidencePrompt.toLocaleLowerCase();
   const names = new Set();
   const namedReadings = new Set(readings.filter(reading => {
     const title = reading.meta.title?.toLocaleLowerCase();
@@ -202,18 +223,41 @@ export function generateOutline(query, readings, semantic = []) {
     }
     return { reading, keys };
   });
+  const facetsByTerm = new Map();
+  for (const facet of facets) {
+    for (const key of facet.terms.keys()) facetsByTerm.set(key, (facetsByTerm.get(key) || 0) + (facet.answer ? 4 : 1));
+  }
+  const weights = new Map([...terms.keys()].map(key => {
+    const frequency = (docFrequency.get(key) || 0) / Math.max(1, readings.length);
+    return [key, 1.4 + (1 - frequency) * 2.8 + (facetsByTerm.get(key) || 0) * 0.7];
+  }));
+  if (terms.size > 24) {
+    const repeated = new Set();
+    const seen = new Set();
+    for (const { key } of words(evidencePrompt)) {
+      if (seen.has(key)) repeated.add(key);
+      seen.add(key);
+    }
+    const strongest = [...terms.keys()].filter(key => docFrequency.has(key)).sort((a, b) =>
+      (weights.get(b) + (repeated.has(b) ? 2 : 0)) - (weights.get(a) + (repeated.has(a) ? 2 : 0))).slice(0, 24);
+    const used = new Set(strongest);
+    for (const key of terms.keys()) if (!used.has(key)) terms.delete(key);
+  }
+  const anchors = new Map((guidance.passages || []).map(passage => [passage.title, passage]));
   const candidates = corpus.flatMap(({ reading, keys }) => {
-    const titleKeys = new Set(words(reading.meta.title).map(word => word.key));
-    if (![...terms.keys(), ...related].some(key => keys.has(key))) return [];
+    const titleKeys = new Set(words(reading.meta.title || '').map(word => word.key));
+    const anchor = anchors.get(reading.meta.title);
+    if (!anchor && ![...terms.keys(), ...related].some(key => keys.has(key))) return [];
     const matches = reading.pages.flatMap(page => {
       const scored = lineWindows(page).flatMap(window => {
+        const verified = anchor?.passage.test(window.text) ? anchor : undefined;
         const windowKeys = new Set(words(window.text).map(word => word.key));
         const direct = [...terms].filter(([key]) => windowKeys.has(key));
         const indirect = [...related].filter(key => windowKeys.has(key));
-        if (!direct.length && indirect.length < 2) return [];
+        if (!verified && !direct.length && indirect.length < 2) return [];
         const lexical = direct.reduce((total, [key]) =>
-          total + 2.5 + Math.log((readings.length + 1) / (1 + (docFrequency.get(key) || 0))) + (titleKeys.has(key) ? 0.55 : 0), 0);
-        const score = lexical + Math.min(indirect.length, 3) * 0.57 + Math.min(window.text.length, 270) / 600;
+          total + weights.get(key) + (titleKeys.has(key) ? 0.55 : 0), 0);
+        const score = lexical + Math.min(indirect.length, 3) * 0.57 + Math.min(window.text.length, 270) / 600 + (verified ? 52 : 0);
         return [{
           readingId: reading.id,
           page: page.number,
@@ -221,6 +265,7 @@ export function generateOutline(query, readings, semantic = []) {
           end: window.end,
           text: window.text,
           terms: direct.map(([, word]) => word),
+          anchor: verified && { section: verified.section, use: verified.use },
           facets: matchIntent(windowKeys),
           score,
           cues: skillCue.map(expression => Math.min(3, (window.text.match(expression) || []).length)),
@@ -237,7 +282,9 @@ export function generateOutline(query, readings, semantic = []) {
   });
 
   const combined = new Map(candidates.map(candidate => [candidateKey(candidate), candidate]));
+  const eligibleIds = new Set(readings.map(reading => reading.id));
   for (const result of semantic) {
+    if (!eligibleIds.has(result.readingId)) continue;
     const key = candidateKey(result);
     const previous = combined.get(key);
     const direct = new Set(words(result.text).map(word => word.key));
@@ -268,40 +315,41 @@ export function generateOutline(query, readings, semantic = []) {
       const session = sessionByReading.get(candidate.readingId);
       const work = workByReading.get(candidate.readingId);
       const reading = readingById.get(candidate.readingId);
-      if (usedReadings.has(work) || (session && !chosenSessions.has(session))) return [];
-      const topicalFit = Math.max(0, ...(candidate.facets || [])
-        .filter(facet => assignmentRoles[section].includes(facet.role)).map(facet => Math.min(3, facet.hits.length)));
+      if (usedReadings.has(work) || (session && !chosenSessions.has(session)) ||
+        (candidate.anchor && candidate.anchor.section !== section)) return [];
+      const sectionFacets = (candidate.facets || []).filter(facet => assignmentRoles[section].includes(facet.role));
+      const topicalFit = Math.max(0, ...sectionFacets.map(facet => Math.min(3, facet.hits.length)));
+      const answerFit = Math.max(0, ...sectionFacets.filter(facet => facet.answer).map(facet => Math.min(4, facet.hits.length)));
       const roleFit = assignmentRoles[section].includes(candidate.semanticRole) ? 1 : 0;
-      const score = candidate.score + candidate.cues[section] * 0.85 + topicalFit * 1.55 + roleFit;
+      const score = candidate.score + candidate.cues[section] * 0.85 + topicalFit * 1.55 + answerFit * 4 + roleFit;
       return [{ candidate, session, work, score, assigned: reading.meta.assigned, course: reading.course, topicalFit }];
     }).sort((a, b) => b.score - a.score);
   }
-  function addCandidate(ranked, section, index) {
+  function addCandidate(ranked, section) {
     const { candidate, session, work, assigned } = ranked;
     if (session) assignedSessions.add(session);
     if (assigned) assignedWork.add(work);
     usedReadings.add(work);
-    const matching = (candidate.facets || []).filter(facet => assignmentRoles[section].includes(facet.role))
-      .sort((a, b) => b.hits.length - a.hits.length)[0]?.hits || candidate.terms;
-    const topics = [...new Set(matching || [])].slice(0, 3);
-    const focusText = topics.length ? 'its discussion of ' + new Intl.ListFormat('en').format(topics) : 'the reasoning in this passage';
-    const moves = [
-      ['Use ' + focusText + ' to state what is at stake and what counts as a convincing position.',
-        'Compare ' + focusText + ' with another source to identify a disagreement or limitation.'],
-      ['Turn ' + focusText + ' into a criterion you could apply in a design review.',
-        'Use ' + focusText + ' to test when your criterion holds and where it might fail.'],
-      ['Use ' + focusText + ' to explain why you would choose one design move over another.',
-        'Check ' + focusText + ' against the project and name the consequence you can observe.'],
-    ];
-    bySection[section].push({ ...candidate, use: moves[section][Math.min(index, 1)] });
+    const use = candidate.anchor?.use || passageUse(candidate.text, candidate.terms, section, guidance);
+    bySection[section].push({ ...candidate, use });
+  }
+  for (const section of bySection.keys()) {
+    const verified = rankedFor(section).filter(item => item.candidate.anchor);
+    for (const item of verified) {
+      if (!usedReadings.has(item.work) && bySection[section].length < 3) addCandidate(item, section);
+    }
   }
   for (let position = 0; position < 3; position++) {
     for (let section = 0; section < bySection.length; section++) {
-      const ranked = rankedFor(section);
+      if (bySection[section].length > position) continue;
+      const ranked = rankedFor(section).filter(({ candidate, topicalFit }) =>
+        candidate.anchor || namedReadings.has(candidate.readingId) ||
+        candidate.terms.length >= Math.max(1, Math.min(guidance.passages ? 3 : 2, terms.size)) ||
+        topicalFit >= 2 || candidate.similarity >= 0.65);
       const newSession = position === 0 && ranked.find(item => item.session && !assignedSessions.has(item.session));
       const forCoverage = assignedWork.size < 8 && ranked.find(item => item.assigned);
       const chosen = newSession || forCoverage || ranked[0];
-      if (chosen) addCandidate(chosen, section, position);
+      if (chosen) addCandidate(chosen, section);
     }
   }
 
@@ -310,54 +358,54 @@ export function generateOutline(query, readings, semantic = []) {
       (item.candidate.semantic && item.candidate.terms.length && item.candidate.score >= 4.4)))
     .slice(0, 1).map(item => ({ ...item, section, score: item.score + (section === 2 ? 0.3 : 0) })))
     .sort((a, b) => b.score - a.score)[0];
-  if (supplemental) addCandidate(supplemental, supplemental.section, 3);
+  if (supplemental) addCandidate(supplemental, supplemental.section);
 
-  const byId = readingById;
-  const compare = bySection[0].slice(0, 2).map(passage => '“' + byId.get(passage.readingId).meta.title + '”');
-  const caseFocus = intent.facets.find(facet => facet.role === 'application')?.text;
-  const projectTest = designTests.find(([pattern]) => caseFocus && pattern.test(caseFocus))?.[1] ||
-    designTests.find(([pattern]) => pattern.test(focus))?.[1];
-  const keyTopics = [...terms.values()].slice(0, 6);
-  const detailTopics = keyTopics.slice(0, 3).join(', ');
+  const keyTopics = [...terms].sort(([a], [b]) => weights.get(b) - weights.get(a)).slice(0, 6).map(([, term]) => term);
   const sections = [
     {
       title: 'Frame the question',
       range: '250–350 words',
       prompt: 'Introduce the architectural judgment your essay will examine. State your tentative answer and name the project, situation, or decision that will test it.',
-      task: detailTopics ? 'Define what you mean by ' + detailTopics + ' in this essay.' : 'Define the terms a reader needs to understand your position.',
+      task: '',
       evidence: [],
     },
     {
       title: 'Establish a disciplinary position',
       range: '550–750 words',
       prompt: 'Explain which condition matters in architecture today, whose interests are at stake, and what you want practice to value.',
-      task: (compare.length === 2 ? 'Read ' + compare.join(' alongside ') + ' and check where their criteria diverge. ' : 'Compare how the readings frame the issue. ') + 'Identify a disagreement, assumption, or gap that your position needs to address.',
+      task: '',
       evidence: bySection[0],
     },
     {
       title: 'Turn the position into a way of working',
       range: '500–700 words',
       prompt: 'Translate the position into two or three criteria you could apply in a design review. Specify what each criterion helps you observe or judge.',
-      task: 'Use one passage to develop a criterion and another to test its limits. Name the trade-off if two criteria point to different choices.',
+      task: '',
       evidence: bySection[1],
     },
     {
       title: 'Test one architectural decision',
       range: '550–800 words',
       prompt: 'Choose a decision about a real, previous, or hypothetical project. Compare two possible moves and explain which one follows from your criteria.',
-      task: (caseFocus && caseFocus !== focus ? 'Use the case you described to set up this comparison. ' : '') +
-        (projectTest || 'Show the consequence with a specific plan, section, material choice, or change in use. Explain what would make you revise the decision.'),
+      task: '',
       evidence: bySection[2],
     },
     {
       title: 'State what changed',
       range: '150–300 words',
       prompt: 'Return to your initial question and explain how testing a concrete decision revised or sharpened your theoretical position.',
-      task: 'End with one principle you would carry into another project and the conditions under which it might fail.',
+      task: '',
       evidence: [],
     },
   ];
-  return { query: focus, created: Date.now(), readingIds: readings.map(reading => reading.id), keyTopics, facets: intent.facets, sections };
+  for (const question of guidance.questions) {
+    const answer = answers[question.id]?.trim();
+    if (answer) sections[question.section].answer = { label: question.label, text: answer };
+  }
+  const statedPosition = intent.facets.find(({ text, role, answer }) =>
+    role === 'position' && !answer && /\b(?:should|must|I argue|I think|I believe)\b/i.test(text) && !text.endsWith('?'))?.text;
+  const workingThesis = answers.position?.trim() || guidance.thesis || statedPosition;
+  return { query: focus, created: Date.now(), readingIds, keyTopics, facets: intent.facets, workingThesis, questions: guidance.questions, sections };
 }
 
 export const candidateKey = candidate => [candidate.readingId, candidate.page, candidate.start, candidate.end].join(':');

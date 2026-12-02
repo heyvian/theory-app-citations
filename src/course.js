@@ -1,4 +1,5 @@
 import { fetchCourseAsset } from './course-assets.js';
+import { courseEdition } from './source-editions.js';
 
 const catalog = document.querySelector('meta[name="margin-course-library"]');
 
@@ -66,7 +67,7 @@ export async function loadCourseReadings() {
     try { localStorage.setItem(unlockStorage, access.token); } catch { /* The library stays open in this tab. */ }
   }
   const overrides = courseMetadata();
-  return data.readings.map(reading => ({ ...reading, course: true, hasOverride: Boolean(overrides[reading.id]), meta: { ...reading.meta, ...overrides[reading.id] } }));
+  return data.readings.map(reading => ({ ...reading, course: true, hasOverride: Boolean(overrides[reading.id]), meta: { ...reading.meta, ...courseEdition(reading.fileName), ...overrides[reading.id] } }));
 }
 
 export function saveCourseMetadata(reading) {
