@@ -405,7 +405,7 @@ function library() {
   const uploads = state.readings.filter(reading => !reading.course);
   const scanned = uploads.filter(reading => reading.pages.some(needsOcr));
   const scanPages = scanned.reduce((total, reading) => total + reading.pages.filter(needsOcr).length, 0);
-  const courseGroups = Map.groupBy(builtIn, reading => courseSessionLabel(reading.meta.session) || 'Additional readings from Drive');
+  const courseGroups = Map.groupBy(builtIn, reading => courseSessionLabel(reading.meta.session) || 'Additional readings from the final lecture (December 02)');
   const introCopy = courseCatalogURL
     ? 'Search the course readings and collect evidence for your own argument. Bring in additional PDFs to search them alongside the course library.'
     : 'Add your assigned readings, confirm their publication details, and organize them by course session.';
