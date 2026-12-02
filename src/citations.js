@@ -150,6 +150,10 @@ export function citationText(format) {
   return format.segments.map(part => part.style === 'quote' ? '“' + part.text + '”' : part.text).join('');
 }
 
+export function referenceNames(value) {
+  return names(value).map(name => spell(name, 'family'));
+}
+
 export function citationHtml(format) {
   return format.segments.map(part => {
     const text = escapeHtml(part.text);

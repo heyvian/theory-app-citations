@@ -3,6 +3,7 @@ import workerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import ocrWorker from 'tesseract.js/dist/worker.min.js?url';
 import { initialMetadata } from './metadata.js';
 import { downloadDrivePdf } from './drive.js';
+import { needsOcr } from './reading-pages.js';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerSrc;
 
@@ -151,8 +152,6 @@ export async function indexPdf(file, progress, supplied) {
   });
 }
 
-export const needsOcr = page => page.characterCount < 36 && !page.ocr;
-
 export async function withOcr(callback) {
   const { createWorker } = await import('tesseract.js');
   const worker = await createWorker('eng', 1, {
@@ -253,9 +252,13 @@ const originalPdfCache = new Map();
 
 async function originalPdf(reading) {
   if (reading.blob) return reading.blob;
-  if (!reading.driveId) throw new Error('The original PDF is unavailable.');
+  if (!reading.driveId && !reading.sourcePath) throw new Error('The original PDF is unavailable.');
   if (!originalPdfCache.has(reading.id)) {
-    const file = downloadDrivePdf({ id: reading.driveId, name: reading.fileName }).then(async blob => {
+    const source = reading.sourcePath ? fetch(new URL(reading.sourcePath, document.baseURI), { signal: AbortSignal.timeout(30000) }).then(response => {
+      if (!response.ok) throw new Error('The course scan could not be opened.');
+      return response.blob();
+    }) : downloadDrivePdf({ id: reading.driveId, name: reading.fileName });
+    const file = source.then(async blob => {
       const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
       const id = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
       if (id !== reading.id) throw new Error('The PDF changed in Drive after indexing. Its screenshot needs an updated reading index.');

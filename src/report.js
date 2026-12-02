@@ -24,7 +24,8 @@ function evidenceMarkup(item, labels) {
   const pageInfo = 'PDF page ' + item.page
     + (item.locator.provisional ? '' : (item.locator.section ? ' · section ' : ' · citation page ') + item.locator.value);
   const source = item.driveId
-    ? '<a class="source-link" href="https://drive.google.com/file/d/' + encodeURIComponent(item.driveId) + '/view" target="_blank" rel="noopener noreferrer">Open source PDF</a>'
+    ? '<a class="source-link" href="https://drive.google.com/file/d/' + encodeURIComponent(item.driveId) +
+      '/view" target="_blank" rel="noopener noreferrer">' + (item.reading.sourcePath ? 'Open source image' : 'Open source PDF') + '</a>'
     : '';
   const proof = item.image
     ? '<figure class="proof"><img src="' + escape(item.image) + '" alt="Highlighted excerpt from PDF page ' + item.page + '"><figcaption>Highlighted passage · ' + escape(pageInfo) + '</figcaption></figure>'

@@ -1,29 +1,31 @@
 import { candidateKey, retrievalPool, passageText, interpretPrompt, outlineCoverage } from './outline.js';
-import { courseIndexAccess } from './course.js';
+import { courseIndexURL } from './course.js';
+import { remainingDownload } from './model-downloads.js';
 import { requestWorker, withTimeout } from './workers.js';
 
 let searchWorker;
 let writingWorker;
 
-function isMobileBrowser() {
+export function isMobileBrowser() {
   return navigator.userAgentData?.mobile || /\b(Android|iPhone|iPad|iPod)\b/i.test(navigator.userAgent);
 }
 
 export async function rankByMeaning(query, readings, progress, signal, answers) {
   progress('Opening semantic matching…', 'Loading the model and course index.');
   const plan = interpretPrompt(query, answers);
-  const { url: courseIndexURL, key: courseKey } = courseIndexAccess();
   const passages = retrievalPool(plan.evidencePrompt, readings.filter(reading => !reading.course || !courseIndexURL)).map(passage => ({
     ...passage,
     key: candidateKey(passage) + ':' + passage.text.length,
   }));
   if (!passages.length && !courseIndexURL) return [];
-  const request = { queries: plan.searches, passages: passages.map(({ key, text }) => ({ key, text })), indexURL: courseIndexURL, courseKey };
+  const request = { queries: plan.searches, passages: passages.map(({ key, text }) => ({ key, text })), indexURL: courseIndexURL };
   let result;
   try {
     searchWorker ??= new Worker(new URL('./language-worker.js', import.meta.url), { type: 'module' });
-    result = await withTimeout(signal, isMobileBrowser() ? 45000 : 120000, 'Semantic matching timed out.', taskSignal =>
-      requestWorker(searchWorker, request, taskSignal, ({ progress: label, ...counts }) => progress(label, '', counts)));
+    const started = performance.now();
+    result = await withTimeout(signal, 180000, 'Semantic matching timed out.', taskSignal =>
+      requestWorker(searchWorker, request, taskSignal, ({ progress: label, isDownload, ...counts }) =>
+        progress(label, isDownload ? remainingDownload(counts.completed / counts.total, (performance.now() - started) / 1000) : '', counts)));
   } catch (error) {
     searchWorker?.terminate();
     searchWorker = undefined;
@@ -108,21 +110,14 @@ function parseSynthesis(raw, outline) {
   return Object.keys(uses).length ? { uses } : null;
 }
 
-async function promptWithBrowserModel(input, progress, signal, mobile) {
+async function promptWithBrowserModel(input, progress, signal) {
   const model = globalThis.LanguageModel;
   const options = { expectedInputs: [{ type: 'text', languages: ['en'] }], expectedOutputs: [{ type: 'text', languages: ['en'] }] };
   const available = await model.availability(options);
   signal.throwIfAborted();
-  if (available === 'unavailable' || (mobile && available !== 'available')) return null;
+  if (available !== 'available') return null;
   const session = await model.create({
     ...options, signal,
-    monitor(monitor) {
-      monitor.addEventListener('downloadprogress', event => {
-        if (!signal.aborted) progress('Downloading the browser writing model…', '', {
-          completed: event.loaded, total: event.total || (event.loaded <= 1 ? 1 : undefined),
-        });
-      });
-    },
     initialPrompts: [{ role: 'system', content: instructions }],
   });
   let destroyed = false;
@@ -150,7 +145,7 @@ export async function addSynthesis(outline, readings, progress, signal) {
     progress('Checking the on-device writing model…');
     try {
       const raw = await withTimeout(signal, mobile ? 25000 : 90000, 'The browser writing model timed out.', taskSignal =>
-        promptWithBrowserModel(input, progress, taskSignal, mobile));
+        promptWithBrowserModel(input, progress, taskSignal));
       if (raw !== null) return parseSynthesis(raw, outline);
     } catch {
       signal?.throwIfAborted();
@@ -161,7 +156,7 @@ export async function addSynthesis(outline, readings, progress, signal) {
   progress('Preparing the on-device writing model…');
   try {
     writingWorker ??= new Worker(new URL('./writing-worker.js', import.meta.url), { type: 'module' });
-    const raw = await withTimeout(signal, 180000, 'The Qwen writing model timed out.', taskSignal =>
+    const raw = await withTimeout(signal, 1200000, 'The desktop connection model timed out.', taskSignal =>
       requestWorker(writingWorker, { instructions, input }, taskSignal,
         ({ progress: label, detail, ...counts }) => progress(label, detail, counts)));
     return parseSynthesis(raw, outline);

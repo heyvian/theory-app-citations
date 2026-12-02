@@ -1,4 +1,6 @@
 import { argumentGuidance, passageUse } from './argument.js';
+import { courseSessionLabel } from './sessions.js';
+import { needsOcr } from './reading-pages.js';
 
 const stop = new Set(('about according across after again all also am among an and any another are around as ask at away be because become becomes been before being both but by can could describe did do does done down each either enough etc even ever few for from had has have he her here him his how i if in into is it its itself just less like may me might more most much must my near need neither no nor not now of off on once one only or other ought our out over own quite rather really remain same several she should since so some still such than that the their them then there these they this those through to too under until up upon us use very was we well were what whatever when where whether which while who whom whose why will with within without won would yet you your essay research question thesis argument architecture architectural design project theory framework ideas want think explore explain discuss looking different example').split(' '));
 const conceptGroups = [
@@ -105,7 +107,7 @@ export function passageText(page, start, end) {
 }
 
 export function lineWindows(page) {
-  if (page.frontMatter) return [];
+  if (page.frontMatter || needsOcr(page)) return [];
   const windows = [];
   const consecutive = (a, b) => b.top >= a.top - 0.002 && b.top - a.bottom < 0.038 &&
     (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.025 || Math.abs(a.left - b.left) < 0.07);
@@ -314,7 +316,7 @@ export function generateOutline(query, readings, semantic = [], answers = {}) {
   const evidencePool = [...combined.values()].map(candidate => ({
     ...candidate, score: candidate.score + (citedReadings.has(candidate.readingId) ? 15 : namedReadings.has(candidate.readingId) ? 7 : 0),
   }));
-  const sessionByReading = new Map(readings.map(reading => [reading.id, reading.meta.assigned && reading.meta.session ? reading.meta.session.trim().toLowerCase() : '']));
+  const sessionByReading = new Map(readings.map(reading => [reading.id, reading.meta.assigned ? courseSessionLabel(reading.meta.session).toLowerCase() : '']));
   const workByReading = new Map(readings.map(reading => [reading.id, reading.meta.courseReadingKey || reading.id]));
   const chosenSessions = chooseSessions(evidencePool, sessionByReading, workByReading);
   const readingById = new Map(readings.map(reading => [reading.id, reading]));
@@ -426,12 +428,12 @@ export function outlineCoverage(outline, readings) {
   const assigned = readings.filter(reading => readingIds.has(reading.id) && reading.meta.assigned);
   const sessions = new Map();
   for (const reading of assigned) {
-    const name = reading.meta.session?.trim();
+    const name = courseSessionLabel(reading.meta.session);
     if (name) sessions.set(name.toLowerCase(), name);
   }
   return {
     assigned: new Set(assigned.map(reading => reading.meta.courseReadingKey || reading.id)).size,
-    sessions: [...sessions.values()],
+    sessions: [...sessions.values()].sort(),
     total: readingIds.size,
     untagged: new Set(assigned.filter(reading => !reading.meta.session?.trim()).map(reading => reading.meta.courseReadingKey || reading.id)).size,
   };

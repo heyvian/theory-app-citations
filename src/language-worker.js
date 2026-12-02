@@ -8,10 +8,10 @@ let model;
 const cache = new Map();
 const courseIndexes = new Map();
 
-async function courseIndex(path, key) {
+async function courseIndex(path) {
   if (!path) return [];
   if (!courseIndexes.has(path)) {
-    const pending = fetchCourseAsset(path, key).then(data => {
+    const pending = fetchCourseAsset(path).then(data => {
       if (data.version !== 1 || !Array.isArray(data.index)) throw new Error('Invalid prebuilt semantic index.');
       return data.index.map(([readingId, page, start, end, encoded, scale]) => [
         readingId, page, start, end, Int8Array.from(atob(encoded), byte => byte.charCodeAt(0)), scale,
@@ -30,17 +30,17 @@ async function embed(extractor, passages) {
   return result.tolist();
 }
 
-self.onmessage = async ({ data: { queries, passages, indexURL, courseKey } }) => {
+self.onmessage = async ({ data: { queries, passages, indexURL } }) => {
   try {
     model ??= pipeline('feature-extraction', 'Xenova/bge-small-en-v1.5', {
       dtype: 'q8', device: 'wasm',
       progress_callback(report) {
         if (report.status === 'progress' && report.file?.endsWith('.onnx')) {
-          self.postMessage({ progress: 'Downloading the matching model…', completed: report.loaded, total: report.total });
+          self.postMessage({ progress: 'Downloading the matching model…', isDownload: true, completed: report.loaded, total: report.total });
         }
       },
     });
-    const [extractor, prebuiltIndex] = await Promise.all([model, courseIndex(indexURL, courseKey)]);
+    const [extractor, prebuiltIndex] = await Promise.all([model, courseIndex(indexURL)]);
     self.postMessage({ progress: 'Interpreting your prompt…' });
     const queryVectors = await embed(extractor, queries.map(query =>
       'Represent this sentence for searching relevant passages: ' + query));

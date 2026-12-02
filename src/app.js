@@ -12,13 +12,16 @@ import { allReadings, saveReading, removeReading, loadDraft, saveDraft } from '.
 import { citationFormats, citationHtml, citationText, missingFields } from './citations.js';
 import { escapeHtml as escape } from './html.js';
 import { readDriveList, downloadDrivePdf } from './drive.js';
-import { courseCatalogURL, loadCourseReadings, saveCourseMetadata, CourseUnlockError } from './course.js';
+import { courseCatalogURL, loadCourseReadings, saveCourseMetadata } from './course.js';
 import { cleanQuery, candidateKey, outlineCoverage, searchHighlights } from './outline.js';
-import { rankByMeaning, addSynthesis } from './language.js';
+import { rankByMeaning, addSynthesis, isMobileBrowser } from './language.js';
 import { requestWorker, withTimeout } from './workers.js';
 import { identifyEdition } from './source-editions.js';
 import { progressMarkup, setProgress } from './progress.js';
 import { sourceNotesQuestion, thesisDraftQuestion } from './argument.js';
+import { courseSessionLabel, courseSessions } from './sessions.js';
+import { needsOcr } from './reading-pages.js';
+import { referenceExport } from './reference-export.js';
 
 const icons = { LayoutPanelTop, LibraryBig, Quote, Search, FileText,
   CircleHelp, Plus, Sparkles, Check, BookOpen, Upload, Settings2, X, Image, Copy,
@@ -44,8 +47,10 @@ const state = {
   view: views.some(([id]) => id === urlView) ? urlView : 'workspace',
   readings: [], prompt: initial.prompt || '', outline: initial.outline || null,
   followUp: initial.followUp || null, answerPanelOpen: true, activeQuestion: '',
-  language: initial.language || 'synthesis', citationStyle: initial.citationStyle || 'Chicago 17',
-  loaded: false, courseLocked: false, courseError: '', menu: false, search: '', searchInput: '', results: [], searching: false,
+  language: initial.language === 'semantic' || (initial.language === 'synthesis' && initial.connectionModelOptIn)
+    ? initial.language : 'keywords',
+  citationStyle: initial.citationStyle || 'Chicago 17',
+  loaded: false, courseError: '', menu: false, search: '', searchInput: '', results: [], searching: false,
   working: false, refining: false, updatingAnswers: false, uploading: false,
 };
 const example = 'How should architects balance the reuse of existing buildings with the need for new public access? I want to test whether keeping a building’s existing structure can guide the design of a civic library.';
@@ -103,7 +108,8 @@ let exportController;
 let reportURL;
 
 function persist() {
-  const ok = saveDraft({ prompt: state.prompt, outline: state.outline, followUp: state.followUp, language: state.language, citationStyle: state.citationStyle });
+  const ok = saveDraft({ prompt: state.prompt, outline: state.outline, followUp: state.followUp, language: state.language,
+    connectionModelOptIn: state.language === 'synthesis', citationStyle: state.citationStyle });
   if (!ok) notify('Browser storage is full or unavailable. The draft is open for this session.');
 }
 
@@ -190,16 +196,16 @@ function render() {
 }
 
 function workspace() {
-  const indexed = state.readings.filter(reading => reading.pages.some(page => page.characterCount >= 36));
   const assignment = outlineCoverage(state.outline, state.readings);
-  const count = state.outline ? assignment.assigned : new Set(indexed.filter(reading => reading.meta.assigned).map(reading => reading.meta.courseReadingKey || reading.id)).size;
-  const sessionCount = state.outline ? assignment.sessions.length : new Set(indexed.filter(reading => reading.meta.assigned && reading.meta.session).map(reading => reading.meta.session.trim().toLowerCase())).size;
+  const showCoverage = state.loaded && Boolean(state.outline);
+  const sessionCount = assignment.sessions.length;
+  const pendingOcr = state.readings.filter(reading => !reading.course && reading.pages.some(needsOcr)).length;
   return `
     <section class="hero">
       <div class="hero-copy">
         <p class="kicker"><span></span> DESIGN THEORY ESSAY</p>
         <h1>An argument built<br>from <em>evidence.</em></h1>
-        <p>Turn your research question into a working outline grounded in course readings and page-level citations.</p>
+        <p>Define your own thesis, organize your ideas, and connect them to course readings. Margin guides your research and planning. You write the essay.</p>
       </div>
       <div class="hero-art" aria-hidden="true">
         <div class="draft-grid"></div><div class="art-axis y"></div><div class="art-axis x"></div>
@@ -209,29 +215,32 @@ function workspace() {
     </section>
     <div class="workspace-grid">
       <section class="panel compose">
-        <header class="panel-header"><div class="section-icon olive">${svg('pencil')}</div><div><h2>Shape your argument</h2><p>Start with a question, idea, or working thesis.</p></div></header>
+        <header class="panel-header"><div class="section-icon olive">${svg('pencil')}</div><div><h2>Shape your argument</h2><p>Start with a question or working idea. The thesis guide helps you develop it in your own words.</p></div></header>
         <form id="research-form">
           <div class="label-row"><label for="research-prompt">Your research prompt</label><button type="button" class="text-button" data-action="example">Use an example</button></div>
           <textarea id="research-prompt" rows="5" maxlength="5000" placeholder="What are you trying to argue, and what design decision might it change?">${escape(state.prompt)}</textarea>
           <div class="compose-controls">
-            <button type="button" class="language-button" data-action="language" title="Language model settings">${svg('settings-2')} <span>Language settings</span></button>
+            <button type="button" class="language-button" data-action="language" title="Language settings">${svg('settings-2')} <span>${state.language === 'keywords' ? 'Basic' : 'Advanced'} matching</span></button>
             ${state.working ? button('Stop', 'x', 'stop') : '<button type="submit" class="button primary generate">' + svg('sparkles') + '<span>Generate outline</span></button>'}
           </div>
           ${!state.refining && !state.updatingAnswers ? progressMarkup('outline', 'compose-progress') : ''}
         </form>
+        ${pendingOcr ? '<p class="workspace-scan">' + svg('scan-text') + ' ' + pendingOcr + (pendingOcr === 1 ? ' upload has scanned pages' : ' uploads have scanned pages') +
+          ' that need OCR before their text can be used. <button type="button" class="text-button" data-action="library-view">Review scans</button></p>' : ''}
       </section>
       <section class="panel readiness">
         <header class="panel-header"><div class="section-icon violet">${svg('layers-3')}</div><div><h2>${state.outline ? 'Outline coverage' : 'Assignment targets'}</h2><p>ARCH 602 requirements</p></div></header>
         <div class="targets">
-          <div class="target">${svg(count >= 8 ? 'check-circle-2' : 'book-open')}<div><strong>Assigned readings</strong><span>${state.outline ? 'Cited in this outline' : courseCatalogURL && !state.loaded ? 'Opening the course library…' : 'Indexed in your library'}</span></div><b>${count} / 8</b></div>
-          <div class="target">${svg(sessionCount === 3 ? 'check-circle-2' : 'layers-3')}<div><strong>Course sessions</strong><span>${state.outline ? 'Represented in this outline' : 'Tag readings by session'}</span></div><b>${sessionCount} / 3</b></div>
+          <div class="target">${svg(showCoverage && assignment.assigned >= 8 ? 'check-circle-2' : 'book-open')}<div><strong>Assigned readings</strong><span>${showCoverage ? 'Cited in this outline' : 'Minimum to cite in your outline'}</span></div><b>${showCoverage ? assignment.assigned + ' / 8' : '8 min.'}</b></div>
+          <div class="target">${svg(showCoverage && sessionCount === 3 ? 'check-circle-2' : 'layers-3')}<div><strong>Course sessions</strong><span>${showCoverage ? 'Distinct sessions among assigned citations' : 'Distinct sessions to cite from'}</span></div><b>${showCoverage ? sessionCount + ' / 3' : '3 required'}</b></div>
+          ${showCoverage && sessionCount ? '<ul class="coverage-sessions">' + assignment.sessions.map(session => '<li>' + escape(session) + '</li>').join('') + '</ul>' : ''}
           <div class="target">${svg('quote')}<div><strong>Citation style</strong><span>Notes and Bibliography</span></div><b>Chicago 17</b></div>
         </div>
         ${courseCatalogURL ? button('Browse readings', 'book-open', 'library-view', 'light') : button('Add readings', 'plus', 'upload-library', 'light')}
       </section>
     </div>
     <section id="outline-area" class="outline-area" aria-labelledby="outline-title">
-      <header class="section-heading"><div><h2 id="outline-title">Essay outline</h2><p>Build from theory to a concrete design decision.</p></div>
+        <header class="section-heading"><div><h2 id="outline-title">Essay outline</h2><p>Organize your ideas and the readings you want to use.</p></div>
         ${state.outline ? button('Export outline', 'download', 'export') : ''}
       </header>
       ${state.refining ? '<div class="refinement-controls">' + progressMarkup('outline') + button('Stop refining', 'x', 'stop') + '</div>' : ''}
@@ -255,7 +264,10 @@ function outlineMarkup() {
       ${outline.questions?.length ? button('Thesis guide', 'book-open', 'thesis-guide', 'light', 'aria-controls="outline-questions"') : ''}
     </div>
     ${changed ? '<p class="callout">' + svg('triangle-alert') + ' Your library has changed. Generate the outline again to include new or removed readings.</p>' : ''}
-    ${coverage.assigned < 8 || coverage.sessions.length !== 3 ? '<p class="callout">' + svg('triangle-alert') + ' This outline cites ' + coverage.assigned + ' assigned ' + (coverage.assigned === 1 ? 'reading' : 'readings') + ' across ' + coverage.sessions.length + ' tagged ' + (coverage.sessions.length === 1 ? 'session' : 'sessions') + (coverage.untagged ? '. ' + coverage.untagged + ' cited readings still need a session tag.' : '.') + '</p>' : ''}
+    ${state.loaded && (coverage.assigned < 8 || coverage.sessions.length !== 3) ? `<div class="callout coverage-help">${svg('triangle-alert')}
+      <div><p>The assignment asks for at least eight assigned readings from three course sessions. This outline cites ${coverage.assigned} assigned ${coverage.assigned === 1 ? 'reading' : 'readings'} from ${coverage.sessions.length} tagged ${coverage.sessions.length === 1 ? 'session' : 'sessions'}.</p>
+      ${coverage.untagged ? '<p>To count the remaining untagged readings, choose their course sessions under Edit details in the Reading library.</p>' : ''}
+      </div>${coverage.untagged ? button('Review reading tags', 'book-open', 'library-view') : ''}</div>` : ''}
     ${outline.questions?.length ? followUpMarkup(outline) : ''}
     ${outline.sourceNotes ? '<details class="panel outline-source-notes"><summary>Your reading notes and citations</summary><p>' + escape(outline.sourceNotes) + '</p></details>' : ''}
     ${outline.sections.map((section, index) => {
@@ -368,13 +380,19 @@ function evidenceCard(item, collection, label = '') {
   const reading = getReading(item.readingId);
   if (!reading) return '';
   const use = collection === 'outline' ? citationUse(item, label) : '';
+  const sourceDetails = [reading.meta.authors, courseSessionLabel(reading.meta.session)].filter(Boolean).join(' · ');
   return `<button type="button" class="evidence-card${collection === 'search' ? ' search-result' : ''}" data-action="evidence" data-collection="${collection}" data-key="${escape(candidateKey(item))}">
-    <span class="evidence-icon">${svg('quote')}</span>
-    <span><strong>${label ? '<small>' + label + '</small> ' : ''}${escape(readingTitle(reading))}</strong>
-    <span class="excerpt">${markedText(item.text, collection === 'search' ? state.search : '')}</span>
-    ${use ? '<span class="evidence-use">' + escape(use) + '</span>' : ''}
-    <span class="evidence-location">PDF page ${item.page}${item.semantic ? ' · semantic match' : ''}</span></span>
-    ${svg('chevron-right')}
+    <span class="evidence-heading">
+      <span class="evidence-icon">${svg('file-text')}</span>
+      <span class="evidence-source"><strong>${label ? '<small>' + label + '</small> ' : ''}${escape(readingTitle(reading))}</strong>
+        ${sourceDetails ? '<span class="evidence-location">' + escape(sourceDetails) + '</span>' : ''}
+      </span>${svg('chevron-right')}
+    </span>
+    <span class="evidence-passage">
+      <span class="evidence-label">${svg('quote')} Quoted passage <span class="evidence-location">PDF page ${item.page}</span></span>
+      <span class="excerpt">${markedText(item.text, collection === 'search' ? state.search : '')}</span>
+    </span>
+    ${use ? '<span class="evidence-guidance"><span class="evidence-label">' + svg('pencil') + ' Margin’s reading prompt</span><span class="evidence-use">' + escape(use) + '</span></span>' : ''}
   </button>`;
 }
 
@@ -385,24 +403,29 @@ function intro(kicker, title, copy, action = '') {
 function library() {
   const builtIn = courseReadings();
   const uploads = state.readings.filter(reading => !reading.course);
-  const scanned = uploads.filter(reading => reading.pages.some(page => page.characterCount < 36 && !page.ocr)).length;
-  const courseGroups = Map.groupBy(builtIn, reading => reading.meta.session || 'Other course readings');
+  const scanned = uploads.filter(reading => reading.pages.some(needsOcr));
+  const scanPages = scanned.reduce((total, reading) => total + reading.pages.filter(needsOcr).length, 0);
+  const courseGroups = Map.groupBy(builtIn, reading => courseSessionLabel(reading.meta.session) || 'Additional readings from Drive');
   const introCopy = courseCatalogURL
-    ? 'Course readings are already indexed. Add other sources to search them alongside the course library.'
+    ? 'Search the course readings and collect evidence for your own argument. Bring in additional PDFs to search them alongside the course library.'
     : 'Add your assigned readings, confirm their publication details, and organize them by course session.';
   return `
     ${intro('SOURCE MATERIAL', 'Reading library', introCopy)}
     ${courseCatalogURL ? `<section class="course-library">
-      <div class="section-heading"><div><h2>Course readings</h2><p>${state.courseLocked ? 'Course library locked' : state.courseError ? 'Course library unavailable' : !state.loaded ? 'Opening the preloaded course library…' : builtIn.length + ' preloaded PDFs'}</p></div></div>
-      ${state.courseError ? '<p class="callout">' + escape(state.courseError) + (state.courseLocked ? '</p>' : ' Try reloading this page.</p>') :
+      <div class="section-heading"><div><h2>Course readings</h2><p>${state.courseError ? 'Course library unavailable' : !state.loaded ? 'Opening the preloaded course library…' : builtIn.length + ' preloaded readings · indexed with OCR where needed'}</p></div>
+        <a class="button secondary" href="https://drive.google.com/file/d/1PKwmNZWwsG7s0ZGrAvRFZVSg_2pufq-N/view" target="_blank" rel="noopener noreferrer">Course reading list</a></div>
+      ${state.courseError ? '<p class="callout">' + escape(state.courseError) + ' Try reloading this page.</p>' :
         [...courseGroups.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([session, readings]) => `<details class="course-session panel">
-          <summary><span>${escape(session)}</span><span class="session-count">${readings.length} PDFs</span></summary>
+          <summary><span>${escape(session)}</span><span class="session-count">${readings.length} ${readings.length === 1 ? 'reading' : 'readings'}</span></summary>
           <div class="reading-rows">${readings.map(readingRow).join('')}</div>
         </details>`).join('')}
     </section>` : ''}
     <section class="library-list"><div class="section-heading"><div><h2>${courseCatalogURL ? 'Additional readings' : 'Your readings'}</h2>
       <p>${uploads.length} ${uploads.length === 1 ? 'upload' : 'uploads'} in this browser</p></div>
-      ${scanned ? button('Run OCR on scans', 'scan-text', 'ocr-all', 'secondary', state.uploading ? 'disabled' : '') : ''}</div>
+      </div>
+      ${scanned.length ? `<div class="callout ocr-notice">${svg('scan-text')}<div><strong>Scanned pages need OCR</strong>
+        <p>${scanPages} ${scanPages === 1 ? 'page needs' : 'pages need'} text recognition before Margin can search, interpret, or cite text from ${scanPages === 1 ? 'it' : 'them'}. The readable pages are already available.</p>
+      </div>${button('Run OCR on scans', 'scan-text', 'ocr-all', 'secondary', state.uploading ? 'disabled' : '')}</div>` : ''}
       <div id="dropzone" class="dropzone">
         <div class="empty-icon">${svg('upload')}</div>
         <strong>${courseCatalogURL ? 'Add another source' : 'Drop your course PDFs here'}</strong><p>Text PDFs are indexed immediately. Image-only pages can be processed with OCR.</p>
@@ -419,15 +442,17 @@ function library() {
 }
 
 function readingRow(reading) {
-  const scan = reading.course ? 0 : reading.pages.filter(page => page.characterCount < 36 && !page.ocr).length;
+  const scan = reading.course ? 0 : reading.pages.filter(needsOcr).length;
+  const session = courseSessionLabel(reading.meta.session);
   const missing = missingFields(reading.meta);
   return `<article class="reading-row">
     <span class="section-icon violet">${svg('file-text')}</span>
     <div class="reading-description"><h3>${escape(readingTitle(reading))}</h3>
-      <p>${escape([reading.meta.authors, reading.meta.year, reading.meta.session].filter(Boolean).join(' · ') || reading.fileName)}</p>
+      <p>${escape([reading.meta.authors, reading.meta.year, session].filter(Boolean).join(' · ') || reading.fileName)}</p>
       <div class="tags"><span>${reading.pages.length} PDF ${reading.pages.length === 1 ? 'page' : 'pages'}</span>
-      <span>${reading.meta.assigned ? 'Assigned' : reading.course ? 'Optional course reading' : 'Additional source'}</span>
-      ${scan ? '<span class="tag-warn">' + scan + ' to scan</span>' : ''}
+      <span>${reading.meta.assigned ? 'Assigned' : reading.course && session ? 'Optional course reading' : 'Additional source'}</span>
+      ${scan ? '<span class="tag-warn">' + scan + (scan === 1 ? ' page needs OCR' : ' pages need OCR') + '</span>' : ''}
+      ${reading.meta.assigned && !session ? '<span class="tag-warn">Choose a course session</span>' : ''}
       ${!reading.meta.confirmed || missing.length ? '<span class="tag-warn">Check citation details</span>' : ''}</div>
     </div>
     <div class="row-actions">
@@ -476,12 +501,26 @@ function showBrief() {
 }
 
 function showLanguage() {
-  showModal('Language settings', 'OUTLINE BUILDER', `
+  const advanced = state.language !== 'keywords';
+  const connectionDownload = !isMobileBrowser() && Boolean(navigator.gpu);
+  showModal('Reading matching', 'LANGUAGE SETTINGS', `
     <form id="language-form" class="dialog-form">
-      <label class="radio-option"><input type="radio" name="language" value="synthesis" ${state.language === 'synthesis' ? 'checked' : ''}><span><strong>Semantic matching and source connections</strong><small>Find related passages and connect them to your ideas with an on-device language model when available. Desktop WebGPU can require a large first download.</small></span></label>
-      <label class="radio-option"><input type="radio" name="language" value="semantic" ${state.language === 'semantic' ? 'checked' : ''}><span><strong>Semantic matching</strong><small>Find related passages by meaning with a downloadable language model, then organize them around the assignment.</small></span></label>
-      <label class="radio-option"><input type="radio" name="language" value="keywords" ${state.language === 'keywords' ? 'checked' : ''}><span><strong>Keyword matching</strong><small>Use matching words and architecture concepts without downloading a model.</small></span></label>
-      <p class="form-hint">The models run on your device. Your prompt and readings stay in this browser.</p>
+      <p class="form-hint">Both modes include the thesis guide, course readings, passage search, and citation exports. You write the thesis and essay.</p>
+      <label class="radio-option matching-option"><input type="radio" name="matching" value="basic" ${advanced ? '' : 'checked'}><span>
+        <strong>Basic <span class="download-size">No model download</span></strong>
+        <small>Matches keywords, architecture concepts, and sources you name. A good fit when you know the vocabulary or readings you want to find.</small>
+      </span></label>
+      <label class="radio-option matching-option"><input type="radio" name="matching" value="advanced" ${advanced ? 'checked' : ''}><span>
+        <strong>Advanced <span class="download-size">About 40–60 MB</span></strong>
+        <small>Matches ideas by meaning, including passages that use different words. The first download takes about 15–20 seconds at 25 Mbps, plus time to load the model.</small>
+      </span></label>
+      ${connectionDownload || globalThis.LanguageModel ? `<section class="connection-option" id="connection-option" ${advanced ? '' : 'hidden'}>
+        <label class="checkbox"><input type="checkbox" name="connection-notes" ${state.language === 'synthesis' ? 'checked' : ''}> Add model-assisted notes on how readings connect to my ideas</label>
+        <p class="form-hint">${connectionDownload
+          ? 'Margin uses a ready browser model when available. Otherwise the desktop model downloads about 1.75 GB, which takes about 10 minutes at 25 Mbps.'
+          : 'This option uses a browser model that is already available on this device.'} The notes help you interpret sources and consider what to cite.</p>
+      </section>` : ''}
+      <p class="form-hint">The first download starts when you build an outline. Models run on your device, and the browser can reuse them on later visits.</p>
       <div class="dialog-actions"><button class="button primary" type="submit">Save settings</button></div>
     </form>`);
 }
@@ -493,7 +532,8 @@ function field(meta, key, label, placeholder = '', options = '') {
 function showMetadata(reading, fromEvidence = false) {
   if (!reading) return;
   const m = reading.meta;
-  const sessions = [...new Set(state.readings.map(item => item.meta.session?.trim()).filter(Boolean))].sort();
+  const session = courseSessionLabel(m.session);
+  const sessions = [...new Set([...courseSessions, session].filter(Boolean))];
   showModal('Edit citation details', 'READING LIBRARY', `
     <form id="metadata-form" class="dialog-form" data-id="${escape(reading.id)}" data-back="${fromEvidence}">
       <p class="form-hint file-hint">${svg('file-text')} ${escape(reading.fileName)}${m.provenance ? ' · ' + escape(m.provenance) : ''}</p>
@@ -518,8 +558,10 @@ function showMetadata(reading, fromEvidence = false) {
         ${field(m, 'apaTitle', 'APA title in sentence case')}
         ${field(m, 'doi', 'DOI')}
         ${field(m, 'url', 'Publication URL', 'https://…', 'type="url"')}
-        ${field(m, 'session', 'Course session', 'For example, Session 4', 'list="sessions"')}
-        <datalist id="sessions">${sessions.map(session => '<option value="' + escape(session) + '">').join('')}</datalist>
+        <label class="field"><span>Course session</span><select name="session">
+          <option value="">Choose a course session</option>
+          ${sessions.map(label => '<option value="' + escape(label) + '"' + (label === session ? ' selected' : '') + '>' + escape(label) + '</option>').join('')}
+        </select></label>
       </div>
       <div class="page-mapping"><h3>Printed page numbers</h3><p class="form-hint">If the PDF page and printed number differ, enter one pair. For a scanned spread, enter the left-hand printed page.</p>
         <div class="metadata-grid">${field(m, 'firstPdfPage', 'PDF page', '1', 'type="number" min="1" max="' + reading.pages.length + '"')}
@@ -541,6 +583,13 @@ function citationMarkup() {
     <article class="citation-format"><div><h3>${format.label}</h3><p>${citationHtml(format)}</p></div>
       <button type="button" class="icon-button" data-action="copy" data-format="${escape(format.label)}" aria-label="Copy ${escape(format.label)}" title="Copy citation">${svg('copy')}</button>
     </article>`).join('');
+}
+
+function referenceButtons(scope) {
+  return '<div class="reference-downloads"><span>Export to a citation manager</span><div>' +
+    button('RIS', 'download', 'export-reference', 'secondary', 'data-format="ris" data-scope="' + scope + '"') +
+    button('BibTeX', 'download', 'export-reference', 'secondary', 'data-format="bib" data-scope="' + scope + '"') +
+    '</div></div>';
 }
 
 async function showEvidence(item, { full = false, highlighted = true, query = '', note = '' } = {}) {
@@ -569,6 +618,7 @@ async function showEvidence(item, { full = false, highlighted = true, query = ''
   const passageLines = page.lines.slice(item.start, item.end + 1);
   const region = passageBounds(page, item.start, item.end);
   const locator = pageLocator(reading, page, region);
+  view.locator = locator;
   modalFormats = citationFormats(reading.meta, locator);
   const missing = missingFields(reading.meta);
   if (captureURL) URL.revokeObjectURL(captureURL);
@@ -580,7 +630,7 @@ async function showEvidence(item, { full = false, highlighted = true, query = ''
       <figure class="proof-image" id="proof-image">${progressMarkup('evidence')}</figure>
       <div class="proof-actions">${button(highlighted ? 'Hide highlights' : 'Show highlights', null, 'toggle-highlight', 'secondary', 'aria-pressed="' + highlighted + '"')}
       ${button('Download PNG', 'download', 'save-image', 'secondary', 'id="save-image" disabled')}
-      ${button('Open original PDF', 'file-text', 'open-pdf', 'secondary')}</div>
+      ${button(reading.sourcePath ? 'Open original image' : 'Open original PDF', 'file-text', 'open-pdf', 'secondary')}</div>
       <details class="transcript"><summary>Passage transcript</summary><blockquote>${markedText(item.text, query)}</blockquote></details>
       ${note ? '<section class="proof-note"><h3>How you could use this citation</h3><p>' + escape(note) + '</p></section>' : ''}
       ${missing.length || !reading.meta.confirmed || locator.provisional ? `<div class="callout metadata-callout">${svg('triangle-alert')}<span>${missing.length ? 'Missing details: ' + escape(missing.join(', ')) + '.' : locator.provisional ? 'Confirm the printed page number for the citation.' : 'Check the publication details before submitting.'}</span>
@@ -588,6 +638,7 @@ async function showEvidence(item, { full = false, highlighted = true, query = ''
       <div class="style-tabs" aria-label="Citation style">${['Chicago 17', 'APA 7', 'MLA 9'].map(style =>
         '<button type="button" aria-pressed="' + (style === state.citationStyle) + '" class="' + (style === state.citationStyle ? 'active' : '') + '" data-action="style" data-style="' + style + '">' + style + '</button>').join('')}</div>
       <div id="citation-formats">${citationMarkup()}</div>
+      ${referenceButtons('single')}
       ${progressMarkup('clipboard')}
     </div>`, { wide: true });
   const target = dialog.querySelector('#proof-image');
@@ -705,7 +756,7 @@ async function buildOutline(updatingAnswers = false) {
     return notify('Enter a research question, thesis, or idea before generating an outline.');
   }
   if (!state.readings.some(reading => reading.pages.some(page => page.characterCount >= 36))) {
-    return notify(state.courseLocked ? state.courseError : 'Add a searchable course PDF or run OCR on a scanned reading first.');
+    return notify('Add a searchable PDF or run OCR in the Reading library to make scanned text available.');
   }
   const readings = [...state.readings];
   const language = state.language;
@@ -818,6 +869,22 @@ function download(url, name) {
   link.click();
 }
 
+function downloadReferences(format, scope) {
+  if (format !== 'ris' && format !== 'bib') return;
+  const single = modalState && getReading(modalState.item.readingId);
+  const references = scope === 'outline'
+    ? [...new Map(validEvidence().map(item => {
+      const reading = getReading(item.readingId);
+      return [reading.meta.courseReadingKey || reading.id, { meta: reading.meta }];
+    })).values()]
+    : single ? [{ meta: single.meta, locator: modalState.locator }] : [];
+  if (!references.length) return notify('Add a cited reading before exporting references.');
+  const type = format === 'ris' ? 'application/x-research-info-systems' : 'application/x-bibtex';
+  const url = URL.createObjectURL(new Blob([referenceExport(references, format)], { type }));
+  download(url, (scope === 'outline' ? 'margin-outline-citations' : 'margin-citation') + '.' + format);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
 function exportMarkdown() {
   const outline = state.outline;
   if (!outline) return;
@@ -868,6 +935,7 @@ async function exportOutline() {
       ${progressMarkup('report')}
       ${progressMarkup('markdown')}
       <div class="dialog-actions">${markdownButton}</div>
+      ${referenceButtons('outline')}
     </div>`);
   const statusNode = dialog.querySelector('[data-operation="report"]');
   try {
@@ -891,6 +959,7 @@ async function exportOutline() {
           <a class="button secondary" href="${escape(reportURL)}" download="ARCH-602-essay-outline.html">${svg('download')}<span>Download HTML</span></a>
           <a class="button primary" href="${escape(reportURL)}" target="_blank" rel="noopener noreferrer">Open report</a>
         </div>
+        ${referenceButtons('outline')}
       </div>`);
   } catch {
     if (!signal.aborted && statusNode.isConnected) {
@@ -997,13 +1066,20 @@ dialog.addEventListener('close', () => {
   }
 });
 
+dialog.addEventListener('change', event => {
+  if (event.target.name !== 'matching') return;
+  const option = dialog.querySelector('#connection-option');
+  if (option) option.hidden = event.target.value !== 'advanced';
+});
+
 dialog.addEventListener('submit', async event => {
   event.preventDefault();
   const data = new FormData(event.target);
   if (event.target.id === 'language-form') {
-    state.language = data.get('language');
+    state.language = data.get('matching') === 'advanced' ? data.has('connection-notes') ? 'synthesis' : 'semantic' : 'keywords';
     persist();
     dialog.close();
+    render();
   }
   if (event.target.id === 'metadata-form') {
     const reading = getReading(event.target.dataset.id);
@@ -1084,7 +1160,7 @@ document.addEventListener('click', async event => {
     case 'metadata': showMetadata(getReading(id)); break;
     case 'edit-evidence': showMetadata(getReading(id), true); break;
     case 'ocr': if (getReading(id)) runOcr([getReading(id)]); break;
-    case 'ocr-all': runOcr(state.readings.filter(reading => !reading.course && reading.pages.some(page => page.characterCount < 36 && !page.ocr))); break;
+    case 'ocr-all': runOcr(state.readings.filter(reading => !reading.course && reading.pages.some(needsOcr))); break;
     case 'search-view': route('search'); break;
     case 'close': dialog.close(); break;
     case 'evidence': {
@@ -1173,6 +1249,7 @@ document.addEventListener('click', async event => {
       break;
     case 'export': exportOutline(); break;
     case 'export-markdown': exportMarkdown(); break;
+    case 'export-reference': downloadReferences(format, trigger.dataset.scope); break;
   }
 });
 
@@ -1194,8 +1271,7 @@ Promise.allSettled([loadCourseReadings(), allReadings()]).then(([course, local])
   }) : [];
   if (course.status === 'rejected') {
     state.courseError = course.reason.message || 'Could not open the course library.';
-    state.courseLocked = course.reason instanceof CourseUnlockError;
-    if (!state.courseLocked) notify(state.courseError);
+    notify(state.courseError);
   }
   if (local.status === 'rejected') notify('Browser storage is unavailable. Local uploads could not be loaded.');
   const byId = new Map(uploads.map(item => [item.id, item]));
@@ -1204,7 +1280,8 @@ Promise.allSettled([loadCourseReadings(), allReadings()]).then(([course, local])
     const saved = byId.get(reading.id);
     if (!saved) return reading;
     const meta = saved.meta.confirmed && !reading.hasOverride ? {
-      ...reading.meta, ...saved.meta, session: saved.meta.session || reading.meta.session,
+      ...reading.meta, ...saved.meta,
+      assigned: reading.meta.assigned, session: courseSessionLabel(reading.meta.session), courseReadingKey: reading.meta.courseReadingKey,
     } : reading.meta;
     return { ...reading, blob: saved.blob, meta };
   }), ...uploads.filter(reading => !builtInIds.has(reading.id))];

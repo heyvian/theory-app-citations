@@ -1,15 +1,15 @@
 # Margin
 
-Margin is an ARCH 602 research workspace that runs in the browser. Add PDFs, review bibliographic details and session tags, and enter a question, idea, or thesis. The outline follows the assignment’s three levels of argument and checks coverage of eight assigned readings across three course sessions.
+Margin is an ARCH 602 research guide that helps students define their own thesis, organize ideas, and connect them to course readings. Students write the essay. The research outline follows the assignment’s three levels of argument and tracks at least eight assigned readings across three course sessions.
 
-- **Reading library** indexes PDF text and can run English OCR on all scanned readings in a batch. It also accepts a Margin Drive reading list for PDFs that Google Drive makes accessible by shared link. Confirm the publication details for the edition you uploaded. If the PDF has cover pages or its displayed numbers differ from the printed pages, enter a pair of page numbers to set the offset.
+- **Reading library** opens the preprocessed course catalog, including scanned pages that were OCR’d before publication. Additional scans show an OCR warning for pages awaiting text recognition. Confirm the publication details and session for the edition you uploaded. If the PDF has cover pages or its displayed numbers differ from the printed pages, enter a pair of page numbers to set the offset.
 - **Essay workspace** matches the student's ideas with course readings and uploads. The **Thesis guide** explains how to make a claim, give a reason, set its scope, and test it. Students can bring their own citations and reading notes, answer questions, and add their own thesis draft to the outline. The optional on-device language model explains source connections. **Stop refining** keeps the outline and citations already shown.
 - **Passage search** searches across indexed readings for a phrase or keywords and highlights the matching text. It works independently of outline generation.
-- **Citation desk** shows the original page or passage crop with optional highlights, transcript, Chicago 17 full and shortened notes and bibliography, APA 7 and MLA 9. Check the displayed metadata and printed page numbers before submitting. Chicago is the assignment's required style.
+- **Citation desk** shows the source passage, Chicago 17 full and shortened notes and bibliography, APA 7 and MLA 9. Download individual references or the outline bibliography as RIS or BibTeX. Check the displayed metadata and printed page numbers before submitting. Chicago is the assignment's required style.
 
 The outline export produces a standalone HTML report with highlighted source screenshots, writing moves, Chicago notes, and a bibliography. Open it and choose **Print / Save PDF** for a printable copy. The export dialog also offers Markdown.
 
-PDFs, drafts, evidence images, and model inputs stay in the browser. OCR dependencies are served with the app. Optional model weights are downloaded from their publishers. Each browser has its own library, and clearing browser data removes it.
+Basic matches keywords, architectural concepts, and named sources. Advanced matching adds an optional model download of about 40–60 MB including its runtime. On compatible desktop browsers, optional source-connection notes can use a model of about 1.75 GB or a ready browser model. Drafts, added PDFs, and model inputs stay in the browser.
 
 ## Development
 
@@ -17,4 +17,4 @@ Run `npm ci --ignore-scripts` and `npm run dev`. Run `npm run build` for the sta
 
 GitHub Pages serves the compiled app from `main/docs`. Run `npm run build:pages` and commit the refreshed `docs/` directory when publishing an update there.
 
-The GitHub Pages app includes an encrypted course catalog and semantic index. An unlock link uses the format `#course-key=<key>`. Margin removes the fragment from the address bar and remembers a validated key in that browser. Keep the key and unencrypted indexes outside the Git repository. To update the course data, run `node scripts/seal-course-library.mjs <private index directory> <existing key file>` and rebuild Pages. Additional PDFs use the standard upload flow.
+The public GitHub Pages app serves the prebuilt course catalog and semantic index from `public/course/`. When updating course readings, regenerate both indexes from the same source editions before rebuilding Pages.
