@@ -438,12 +438,12 @@ export function searchHighlights(text, query) {
     .map(match => [match.index, match.index + match[0].length]);
 }
 
-export function searchPassages(query, readings) {
+export function searchPassages(query, readings, progress) {
   const needle = query.trim().toLocaleLowerCase();
   const searchTerms = new Set(words(needle).map(word => word.key));
   if (!needle) return [];
   const results = [];
-  for (const reading of readings) {
+  for (const [index, reading] of readings.entries()) {
     const titleMatch = reading.meta.title.toLocaleLowerCase().includes(needle);
     for (const page of reading.pages) {
       const matches = lineWindows(page).flatMap(window => {
@@ -457,6 +457,7 @@ export function searchPassages(query, readings) {
       matches.sort((a, b) => b.score - a.score);
       if (matches.length) results.push(matches[0]);
     }
+    progress?.(index + 1, readings.length);
   }
   return results.sort((a, b) => b.score - a.score).slice(0, 50);
 }

@@ -6,22 +6,23 @@ import {
   createIcons, LayoutPanelTop, LibraryBig, Quote, Search, FileText,
   CircleHelp, Plus, Sparkles, Check, BookOpen, Upload, Settings2, X, Image, Copy,
   Download, CalendarDays, LockKeyhole, Layers3, Pencil, ScanText, CheckCircle2, PanelTop,
-  ChevronRight, TriangleAlert, Menu, Trash2, FolderOpen,
+  ChevronDown, ChevronRight, TriangleAlert, Menu, Trash2, FolderOpen,
 } from 'lucide';
 import { allReadings, saveReading, removeReading, loadDraft, saveDraft } from './store.js';
 import { citationFormats, citationHtml, citationText, missingFields } from './citations.js';
 import { escapeHtml as escape } from './html.js';
 import { readDriveList, downloadDrivePdf } from './drive.js';
 import { courseCatalogURL, loadCourseReadings, saveCourseMetadata, CourseUnlockError } from './course.js';
-import { cleanQuery, candidateKey, outlineCoverage, searchPassages, searchHighlights } from './outline.js';
+import { cleanQuery, candidateKey, outlineCoverage, searchHighlights } from './outline.js';
 import { rankByMeaning, addSynthesis } from './language.js';
 import { requestWorker, withTimeout } from './workers.js';
 import { identifyEdition } from './source-editions.js';
+import { progressMarkup, setProgress } from './progress.js';
 
 const icons = { LayoutPanelTop, LibraryBig, Quote, Search, FileText,
   CircleHelp, Plus, Sparkles, Check, BookOpen, Upload, Settings2, X, Image, Copy,
   Download, CalendarDays, LockKeyhole, Layers3, Pencil, ScanText, CheckCircle2, PanelTop,
-  ChevronRight, TriangleAlert, Menu, Trash2, FolderOpen };
+  ChevronDown, ChevronRight, TriangleAlert, Menu, Trash2, FolderOpen };
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
 const notices = document.querySelector('#notices');
@@ -36,9 +37,10 @@ const views = [
 const state = {
   view: views.some(([id]) => id === urlView) ? urlView : 'workspace',
   readings: [], prompt: initial.prompt || '', outline: initial.outline || null,
-  followUp: initial.followUp || null, answerPanelOpen: true,
+  followUp: initial.followUp || null, answerPanelOpen: true, activeQuestion: '',
   language: initial.language || 'synthesis', citationStyle: initial.citationStyle || 'Chicago 17',
-  loaded: false, courseLocked: false, courseError: '', menu: false, search: '', results: [], busy: '', working: false, refining: false, uploading: false,
+  loaded: false, courseLocked: false, courseError: '', menu: false, search: '', searchInput: '', results: [], searching: false,
+  working: false, refining: false, updatingAnswers: false, uploading: false,
 };
 const example = 'How should architects balance the reuse of existing buildings with the need for new public access? I want to test whether keeping a building’s existing structure can guide the design of a civic library.';
 const svg = name => '<i data-lucide="' + name + '" aria-hidden="true"></i>';
@@ -53,6 +55,7 @@ let modalFormats = [];
 let modalState;
 let outlineController;
 let outlineJob;
+let searchController;
 let exportController;
 let reportURL;
 
@@ -89,7 +92,7 @@ function route(view) {
 
 function render() {
   const previousInput = document.activeElement?.id;
-  const selection = previousInput === 'research-prompt' || previousInput?.startsWith('outline-answer-')
+  const selection = previousInput === 'research-prompt' || previousInput === 'passage-query' || previousInput?.startsWith('outline-answer-')
     ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
   state.answerPanelOpen = document.getElementById('outline-questions')?.open ?? state.answerPanelOpen;
   const current = views.find(([view]) => view === state.view);
@@ -124,14 +127,22 @@ function render() {
             <button type="button" class="icon-button top-help" data-action="brief" aria-label="Open assignment brief" title="Assignment brief">${svg('circle-help')}</button>
           </div>
         </header>
-        <main id="main" tabindex="-1" class="content">${({ workspace, library, search, citations })[state.view]()}</main>
+        <main id="main" tabindex="-1" class="content">
+          <div class="background-work">
+            ${progressMarkup('startup')}
+            ${state.view !== 'workspace' ? progressMarkup('outline') : ''}
+            ${state.view !== 'library' ? progressMarkup('library') : ''}
+            ${state.view !== 'search' ? progressMarkup('search') : ''}
+          </div>
+          ${({ workspace, library, search, citations })[state.view]()}
+        </main>
       </div>
     </div>`;
   iconize(app);
-  if (selection) {
+  if (selection || previousInput?.startsWith('question-tab-')) {
     const input = document.getElementById(previousInput);
     input?.focus({ preventScroll: true });
-    input?.setSelectionRange(...selection);
+    if (selection) input?.setSelectionRange(...selection);
   }
 }
 
@@ -163,7 +174,7 @@ function workspace() {
             <button type="button" class="language-button" data-action="language" title="Language model settings">${svg('settings-2')} <span>Language settings</span></button>
             ${state.working ? button('Stop', 'x', 'stop') : '<button type="submit" class="button primary generate">' + svg('sparkles') + '<span>Generate outline</span></button>'}
           </div>
-          <div class="inline-status" id="generation-status" role="status" ${state.busy ? '' : 'hidden'}>${escape(state.busy)}</div>
+          ${!state.refining && !state.updatingAnswers ? progressMarkup('outline', 'compose-progress') : ''}
         </form>
       </section>
       <section class="panel readiness">
@@ -180,8 +191,7 @@ function workspace() {
       <header class="section-heading"><div><h2 id="outline-title">Essay outline</h2><p>Build from theory to a concrete design decision.</p></div>
         ${state.outline ? button('Export outline', 'download', 'export') : ''}
       </header>
-      ${state.refining ? '<div class="refinement-controls"><p id="refinement-status" class="inline-status">' + escape(state.busy) + '</p>' +
-        button('Stop refining', 'x', 'stop') + '</div>' : ''}
+      ${state.refining ? '<div class="refinement-controls">' + progressMarkup('outline') + button('Stop refining', 'x', 'stop') + '</div>' : ''}
       ${state.outline ? outlineMarkup() : empty('file-text', 'Your outline will appear here', courseCatalogURL ? 'Enter a research prompt to build a plan with evidence from the course readings.' : 'Add course readings and a research prompt to generate a section-by-section plan with linked evidence.')}
     </section>`;
 }
@@ -220,18 +230,48 @@ function outlineMarkup() {
 
 function followUpMarkup(outline) {
   const answers = state.followUp?.query === outline.query ? state.followUp.answers : {};
+  const active = outline.questions.find(question => question.id === state.activeQuestion)?.id || outline.questions[0].id;
   const count = outline.questions.filter(({ id }) => answers[id]?.trim()).length;
   return `<details class="panel follow-up" id="outline-questions" ${state.answerPanelOpen ? 'open' : ''}>
-    <summary><strong>Develop your outline</strong><span>${count ? count + ' answered' : 'Follow-up questions'}</span></summary>
+    <summary class="follow-up-heading">
+      <span class="follow-up-icon">${svg('pencil')}</span>
+      <span class="follow-up-title">Develop your outline</span>
+      <span class="follow-up-meta"><span id="question-count">${count} of ${outline.questions.length} answered</span>${svg('chevron-down')}</span>
+    </summary>
     <form id="follow-up-form">
-      <p>Answer any questions that help. Updating the outline adds your answers to the relevant sections and rematches the readings.</p>
-      <div class="follow-up-fields">${outline.questions.map(({ id, label, question }) => `
-        <label class="field" for="outline-answer-${id}"><strong>${escape(label)}</strong><span>${escape(question)}</span>
-          <textarea id="outline-answer-${id}" name="${id}" rows="3" maxlength="1800">${escape(answers[id] || '')}</textarea>
-        </label>`).join('')}</div>
-      <button class="button primary" type="submit">Update outline</button>
+      <div class="follow-up-tabs" role="tablist" aria-label="Outline questions">
+        ${outline.questions.map(({ id, label }) => `
+          <button type="button" id="question-tab-${id}" class="question-tab" role="tab" aria-selected="${id === active}"
+            aria-controls="question-panel-${id}" tabindex="${id === active ? 0 : -1}" data-action="question" data-id="${id}">
+            <span>${escape(label)}</span><span class="question-check" data-question-check="${id}" ${answers[id]?.trim() ? '' : 'hidden'}>${svg('check')}</span>
+          </button>`).join('')}
+      </div>
+      <div class="follow-up-editor">
+        ${outline.questions.map(({ id, question }) => `
+          <section id="question-panel-${id}" role="tabpanel" aria-labelledby="question-tab-${id}" ${id === active ? '' : 'hidden'}>
+            <label for="outline-answer-${id}">${escape(question)}</label>
+            <textarea id="outline-answer-${id}" name="${id}" rows="4" maxlength="1800" placeholder="Write your answer…">${escape(answers[id] || '')}</textarea>
+          </section>`).join('')}
+      </div>
+      <div class="follow-up-actions">
+        <p>Your answers refine the thesis and reading matches.</p>
+        ${state.updatingAnswers && !state.refining ? button('Stop', 'x', 'stop') :
+          '<button class="button primary" type="submit">' + svg('sparkles') + '<span>Update outline</span></button>'}
+        ${state.updatingAnswers && !state.refining ? progressMarkup('outline') : ''}
+      </div>
     </form>
   </details>`;
+}
+
+function selectQuestion(tab, focus = false) {
+  const tabs = tab.closest('[role="tablist"]').querySelectorAll('[role="tab"]');
+  state.activeQuestion = tab.dataset.id;
+  for (const option of tabs) {
+    option.setAttribute('aria-selected', option === tab);
+    option.tabIndex = option === tab ? 0 : -1;
+    document.getElementById(option.getAttribute('aria-controls')).hidden = option !== tab;
+  }
+  if (focus) tab.focus();
 }
 
 function markedText(text, query) {
@@ -306,7 +346,7 @@ function library() {
         <input id="drive-input" type="file" accept="application/json,.json" hidden>
         <input id="pdf-input" type="file" accept="application/pdf,.pdf" multiple hidden>
         <input id="folder-input" type="file" webkitdirectory multiple hidden>
-        <p id="upload-status" class="inline-status" role="status" ${state.busy && state.uploading ? '' : 'hidden'}>${escape(state.busy)}</p>
+        ${progressMarkup('library', 'library-progress')}
       </div>
       ${uploads.length ? '<div class="panel reading-rows uploaded-readings">' + uploads.map(readingRow).join('') + '</div>' : ''}
     </section>`;
@@ -334,10 +374,11 @@ function readingRow(reading) {
 function search() {
   return `
     ${intro('FIND A PASSAGE', 'Passage search', 'Search your readings by exact wording or keywords. Open a result to verify it on the original PDF page.')}
-    <form id="search-form" class="panel search-form"><label for="passage-query">Word or phrase</label><div><input id="passage-query" type="search" value="${escape(state.search)}" placeholder="For example, ornament and structure" required><button type="submit" class="button primary">${svg('search')} Search</button></div></form>
-    <div class="section-heading space-top"><div><h2>Results</h2>${state.search ? '<p>' + state.results.length + ' matching ' + (state.results.length === 1 ? 'page' : 'pages') + '</p>' : ''}</div></div>
+    <form id="search-form" class="panel search-form"><label for="passage-query">Word or phrase</label><div class="search-controls"><input id="passage-query" type="search" value="${escape(state.searchInput)}" placeholder="For example, ornament and structure" required><button type="submit" class="button primary">${svg('search')} Search</button></div>${progressMarkup('search', 'compose-progress')}</form>
+    <div class="section-heading space-top"><div><h2>Results</h2>${state.search && !state.searching ? '<p>' + state.results.length + ' matching ' + (state.results.length === 1 ? 'page' : 'pages') + '</p>' : ''}</div></div>
+    ${state.searching ? '' : `
     ${state.results.length ? '<div class="result-list">' + state.results.map(item => evidenceCard(item, 'search')).join('') + '</div>' :
-      empty('search', state.search ? 'No matching passages' : 'Find text across your readings', state.search ? 'Try a shorter phrase or check whether your scanned readings need OCR.' : 'Exact phrase matches appear first, followed by passages containing all search terms.')}
+      empty('search', state.search ? 'No matching passages' : 'Find text across your readings', state.search ? 'Try a shorter phrase or check whether your scanned readings need OCR.' : 'Exact phrase matches appear first, followed by passages containing all search terms.')}`}
   `;
 }
 
@@ -421,6 +462,7 @@ function showMetadata(reading, fromEvidence = false) {
       </div>
       <label class="checkbox"><input type="checkbox" name="assigned" ${m.assigned ? 'checked' : ''}> Assigned course reading</label>
       <label class="checkbox"><input type="checkbox" name="confirmed" ${m.confirmed ? 'checked' : ''}> I’ve checked these details against the publication</label>
+      ${progressMarkup('save-reading')}
       <div class="dialog-actions spaced">
         ${reading.course ? '' : button('Remove reading', 'trash-2', 'remove', 'danger-text', 'data-id="' + escape(reading.id) + '"')}
         <button type="submit" class="button primary">Save details</button>
@@ -441,8 +483,23 @@ async function showEvidence(item, { full = false, highlighted = true, query = ''
   if (!page) return;
   const view = { item, full, highlighted, query, note };
   modalState = view;
-  const { pageLocator, passageBounds, renderEvidence } = await getPdf();
+  const progress = label => {
+    if (modalState === view) setProgress('evidence', label, 'PDF page ' + item.page);
+  };
+  progress('Opening PDF tools…');
+  showModal(readingTitle(reading), 'SOURCE EVIDENCE', '<div class="evidence-body">' + progressMarkup('evidence') + '</div>', { wide: true });
+  let tools;
+  try {
+    tools = await getPdf();
+  } catch {
+    if (modalState === view) {
+      progress();
+      showModal(readingTitle(reading), 'SOURCE EVIDENCE', '<div class="evidence-body"><p role="alert">The PDF tools could not load. Try opening this citation again.</p></div>');
+    }
+    return;
+  }
   if (modalState !== view) return;
+  const { pageLocator, passageBounds, renderEvidence } = tools;
   const passageLines = page.lines.slice(item.start, item.end + 1);
   const region = passageBounds(page, item.start, item.end);
   const locator = pageLocator(reading, page, region);
@@ -454,7 +511,7 @@ async function showEvidence(item, { full = false, highlighted = true, query = ''
     <div class="evidence-body">
       <div class="proof-header"><div><strong>PDF page ${item.page}${locator.provisional ? '' : (locator.section ? ' · section ' : ' · citation page ') + escape(locator.value)}</strong><p>${escape(locator.basis)}${page.ocr ? ' · OCR transcript' : ''}</p></div>
       ${button(full ? 'Passage crop' : 'Full page', 'panel-top', 'toggle-capture', 'secondary')}</div>
-      <figure class="proof-image" id="proof-image"><p role="status">Rendering the original PDF…</p></figure>
+      <figure class="proof-image" id="proof-image">${progressMarkup('evidence')}</figure>
       <div class="proof-actions">${button(highlighted ? 'Hide highlights' : 'Show highlights', null, 'toggle-highlight', 'secondary', 'aria-pressed="' + highlighted + '"')}
       ${button('Download PNG', 'download', 'save-image', 'secondary', 'id="save-image" disabled')}
       ${button('Open original PDF', 'file-text', 'open-pdf', 'secondary')}</div>
@@ -465,10 +522,11 @@ async function showEvidence(item, { full = false, highlighted = true, query = ''
       <div class="style-tabs" aria-label="Citation style">${['Chicago 17', 'APA 7', 'MLA 9'].map(style =>
         '<button type="button" aria-pressed="' + (style === state.citationStyle) + '" class="' + (style === state.citationStyle ? 'active' : '') + '" data-action="style" data-style="' + style + '">' + style + '</button>').join('')}</div>
       <div id="citation-formats">${citationMarkup()}</div>
+      ${progressMarkup('clipboard')}
     </div>`, { wide: true });
   const target = dialog.querySelector('#proof-image');
   try {
-    const blob = await renderEvidence(reading, item.page, full ? null : region, highlighted ? passageLines : []);
+    const blob = await renderEvidence(reading, item.page, full ? null : region, highlighted ? passageLines : [], progress);
     if (modalState !== view || target !== dialog.querySelector('#proof-image') || !dialog.open) return;
     captureURL = URL.createObjectURL(blob);
     const image = document.createElement('img');
@@ -477,19 +535,14 @@ async function showEvidence(item, { full = false, highlighted = true, query = ''
     target.replaceChildren(image);
     dialog.querySelector('#save-image').disabled = false;
   } catch (error) {
-    if (target === dialog.querySelector('#proof-image')) target.textContent = error.message?.startsWith('The PDF changed')
-      ? error.message : 'The screenshot could not render. You can open the original PDF.';
-  }
-}
-
-function status(value) {
-  state.busy = value;
-  for (const id of ['generation-status', 'refinement-status', 'upload-status']) {
-    const element = document.getElementById(id);
-    if (element) {
-      element.hidden = !value;
-      element.textContent = value;
+    if (target === dialog.querySelector('#proof-image')) {
+      const message = document.createElement('p');
+      message.setAttribute('role', 'status');
+      message.textContent = error.message?.startsWith('The PDF changed') ? error.message : 'The screenshot could not render. You can open the original PDF.';
+      target.replaceChildren(message);
     }
+  } finally {
+    progress();
   }
 }
 
@@ -506,6 +559,7 @@ async function upload(files, drive = false) {
   const pdfs = [...files].filter(file => /\.pdf$/i.test(file.name) || file.type === 'application/pdf');
   if (!pdfs.length) return notify('Choose one or more PDF files.');
   state.uploading = true;
+  setProgress('library', 'Opening PDF tools…');
   render();
   const errors = [];
   let added = 0;
@@ -513,12 +567,16 @@ async function upload(files, drive = false) {
     const { indexPdf } = await getPdf();
     for (const [index, entry] of pdfs.entries()) {
       try {
-        status((drive ? 'Downloading' : 'Opening') + ' ' + (index + 1) + ' of ' + pdfs.length + ' · ' + entry.name + '…');
+        const detail = 'File ' + (index + 1) + ' of ' + pdfs.length + ' · ' + entry.name;
+        setProgress('library', drive ? 'Downloading from Drive…' : 'Opening PDF…', detail);
         const file = drive ? await downloadDrivePdf(entry) : entry;
+        setProgress('library', 'Checking for duplicates…', detail);
         const id = await fileId(file);
         if (getReading(id)) continue;
-        const data = await indexPdf(file, (page, total) => status(file.name + ' · indexing page ' + page + ' of ' + total), entry.metadata);
+        const data = await indexPdf(file, (completed, total) =>
+          setProgress('library', 'Indexing PDF…', detail, { completed, total, unit: 'pages' }), entry.metadata);
         const reading = { ...data, meta: { ...data.meta, assigned: !courseCatalogURL }, id, created: Date.now() };
+        setProgress('library', 'Saving your reading…', detail);
         await saveReading(reading);
         state.readings.push(reading);
         added++;
@@ -530,7 +588,7 @@ async function upload(files, drive = false) {
     errors.push(error.message || 'Could not load the PDF tools.');
   } finally {
     state.uploading = false;
-    status('');
+    setProgress('library');
     render();
   }
   if (errors.length) notify(added + ' added. Could not open ' + errors.length + ' files. ' + errors.slice(0, 3).join('; '));
@@ -541,17 +599,19 @@ async function runOcr(readings) {
   if (!readings.length || state.uploading) return;
   if (state.working) return notify('Wait for the current outline to finish before running OCR.');
   state.uploading = true;
+  setProgress('library', 'Loading OCR…');
   render();
-  status('Loading OCR…');
   let failed = 0;
   try {
     const { withOcr } = await getPdf();
     await withOcr(async recognize => {
       for (const [index, reading] of readings.entries()) {
         try {
-          const updated = await recognize(reading, (page, total) =>
-            status('Reading ' + (index + 1) + ' of ' + readings.length + ' · scan ' + page + ' of ' + total + ' · ' + readingTitle(reading)),
-          );
+          const detail = 'File ' + (index + 1) + ' of ' + readings.length + ' · ' + readingTitle(reading);
+          setProgress('library', 'Opening scan…', detail);
+          const updated = await recognize(reading, (completed, total) =>
+            setProgress('library', 'Recognizing scanned text…', detail, { completed, total, unit: 'pages' }));
+          setProgress('library', 'Saving recognized text…', detail);
           await saveReading(updated);
           state.readings = state.readings.map(item => item.id === updated.id ? updated : item);
         } catch (error) {
@@ -564,12 +624,12 @@ async function runOcr(readings) {
     notify('OCR failed: ' + (error.message || 'could not load the OCR engine'));
   } finally {
     state.uploading = false;
-    status('');
+    setProgress('library');
     render();
   }
 }
 
-async function buildOutline() {
+async function buildOutline(updatingAnswers = false) {
   if (state.working) return;
   if (!state.loaded) return notify('The reading library is still opening.');
   if (state.uploading) return notify('Wait for the reading library to finish updating.');
@@ -587,8 +647,11 @@ async function buildOutline() {
   outlineController = new AbortController();
   const { signal } = outlineController;
   state.working = true;
+  state.updatingAnswers = updatingAnswers;
+  const progress = (label, detail, counts) => setProgress('outline', label, detail, counts);
+  progress(updatingAnswers ? 'Updating your outline…' : 'Building your outline…',
+    'Matching your ideas with the readings.');
   render();
-  status('Preparing your outline…');
   const messages = [];
   let worker;
   try {
@@ -606,9 +669,9 @@ async function buildOutline() {
     }
     if (language !== 'keywords') {
       try {
-        const semantic = await rankByMeaning(query, readings, status, signal, answers);
+        const semantic = await rankByMeaning(query, readings, progress, signal, answers);
         if (semantic.length) {
-          status('Updating the outline with related passages…');
+          progress('Updating the outline…', 'Adding related passages to each section.');
           outline = await withTimeout(signal, 45000, 'Updating the outline timed out.', taskSignal =>
             requestWorker(worker, { query, semantic, answers }, taskSignal));
           state.outline = outline;
@@ -624,7 +687,7 @@ async function buildOutline() {
     worker = undefined;
     if (language === 'synthesis' && outline.sections.some(section => section.evidence.length)) {
       try {
-        const synthesis = await addSynthesis(outline, readings, status, signal);
+        const synthesis = await addSynthesis(outline, readings, progress, signal);
         if (synthesis && !signal.aborted) {
           state.outline = { ...outline, synthesis };
           persist();
@@ -642,8 +705,43 @@ async function buildOutline() {
     outlineController = undefined;
     state.working = false;
     state.refining = false;
-    status('');
+    state.updatingAnswers = false;
+    progress();
     render();
+  }
+}
+
+async function runPassageSearch(query) {
+  if (!query) return;
+  if (!state.loaded) return notify('Wait for the readings to finish opening before searching.');
+  searchController?.abort();
+  const controller = new AbortController();
+  searchController = controller;
+  state.search = query;
+  state.searchInput = query;
+  state.searching = true;
+  state.results = [];
+  const readings = state.readings.map(({ id, meta, pages }) => ({ id, meta, pages }));
+  const update = (completed, total) => setProgress('search', 'Searching readings…', query, { completed, total, unit: 'readings' });
+  update(0, readings.length);
+  render();
+  let worker;
+  try {
+    worker = new Worker(new URL('./outline-worker.js', import.meta.url), { type: 'module' });
+    const results = await withTimeout(controller.signal, 45000, 'The passage search timed out.', signal =>
+      requestWorker(worker, { query, readings, search: true }, signal,
+        ({ progress: completed, total }) => update(completed, total)));
+    if (searchController === controller) state.results = results.filter(item => getReading(item.readingId));
+  } catch (error) {
+    if (!controller.signal.aborted) notify(error.message || 'Could not search the readings.');
+  } finally {
+    worker?.terminate();
+    if (searchController === controller) {
+      searchController = undefined;
+      state.searching = false;
+      setProgress('search');
+      if (state.view === 'search') render();
+    }
   }
 }
 
@@ -657,6 +755,7 @@ function download(url, name) {
 function exportMarkdown() {
   const outline = state.outline;
   if (!outline) return;
+  setProgress('markdown', 'Preparing the Markdown outline…');
   getPdf().then(({ pageLocator, passageBounds }) => {
     const lines = ['# ARCH 602 Design Theory Essay Outline', '', 'Research prompt: ' + outline.query, ''];
     const thesis = outline.synthesis?.thesis || outline.workingThesis;
@@ -684,7 +783,7 @@ function exportMarkdown() {
     const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/markdown' }));
     download(url, 'ARCH-602-essay-outline.md');
     setTimeout(() => URL.revokeObjectURL(url), 1500);
-  });
+  }).catch(() => notify('Could not prepare the Markdown outline.')).finally(() => setProgress('markdown'));
 }
 
 async function exportOutline() {
@@ -698,16 +797,20 @@ async function exportOutline() {
   exportController = controller;
   const { signal } = controller;
   const markdownButton = button('Download Markdown', 'file-text', 'export-markdown');
+  setProgress('report', 'Preparing the illustrated report…');
   showModal('Export outline', 'ESSAY WORKSPACE', `
     <div class="dialog-form">
-      <p id="export-status" class="export-status" role="status">Building your report with source screenshots…</p>
+      ${progressMarkup('report')}
+      ${progressMarkup('markdown')}
       <div class="dialog-actions">${markdownButton}</div>
     </div>`);
-  const statusNode = dialog.querySelector('#export-status');
+  const statusNode = dialog.querySelector('[data-operation="report"]');
   try {
     const { prepareOutlineReport } = await import('./report.js');
-    const { html, screenshots, total } = await prepareOutlineReport(outline, [...state.readings], (current, count) => {
-      if (!signal.aborted) statusNode.textContent = 'Rendering source screenshot ' + current + ' of ' + count + '…';
+    const { html, screenshots, total } = await prepareOutlineReport(outline, [...state.readings], (completed, total, title) => {
+      if (signal.aborted) return;
+      if (completed === total) setProgress('report', 'Assembling the report…');
+      else setProgress('report', 'Processing source screenshots…', title, { completed, total, unit: 'sources' });
     }, signal);
     if (signal.aborted || !dialog.open || !statusNode.isConnected) return;
     reportURL = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
@@ -717,6 +820,7 @@ async function exportOutline() {
       <div class="dialog-form">
         <p role="status">${summary}</p>
         <p class="form-hint export-hint">Open the report and choose Print / Save PDF, or download the standalone HTML file.</p>
+        ${progressMarkup('markdown')}
         <div class="dialog-actions export-actions">
           ${markdownButton}
           <a class="button secondary" href="${escape(reportURL)}" download="ARCH-602-essay-outline.html">${svg('download')}<span>Download HTML</span></a>
@@ -724,13 +828,22 @@ async function exportOutline() {
         </div>
       </div>`);
   } catch {
-    if (!signal.aborted && statusNode.isConnected) statusNode.textContent = 'Could not finish the illustrated report. You can still download the Markdown outline.';
+    if (!signal.aborted && statusNode.isConnected) {
+      const message = document.createElement('p');
+      message.setAttribute('role', 'status');
+      message.textContent = 'Could not finish the illustrated report. You can still download the Markdown outline.';
+      statusNode.replaceWith(message);
+    }
   } finally {
-    if (exportController === controller) exportController = undefined;
+    if (exportController === controller) {
+      setProgress('report');
+      exportController = undefined;
+    }
   }
 }
 
 app.addEventListener('input', event => {
+  if (event.target.id === 'passage-query') state.searchInput = event.target.value;
   if (event.target.id === 'research-prompt') {
     state.prompt = event.target.value;
     saveDraft({ ...loadDraft(), prompt: state.prompt });
@@ -740,16 +853,33 @@ app.addEventListener('input', event => {
     if (state.followUp?.query !== query) state.followUp = { query, answers: {} };
     state.followUp.answers[event.target.name] = event.target.value;
     saveDraft({ ...loadDraft(), followUp: state.followUp });
+    const questions = state.outline.questions;
+    const count = questions.filter(({ id }) => state.followUp.answers[id]?.trim()).length;
+    document.getElementById('question-count').textContent = count + ' of ' + questions.length + ' answered';
+    document.querySelector('[data-question-check="' + event.target.name + '"]').hidden = !event.target.value.trim();
   }
+});
+
+app.addEventListener('keydown', event => {
+  if (!event.target.matches('.question-tab')) return;
+  const tabs = [...event.target.closest('[role="tablist"]').querySelectorAll('[role="tab"]')];
+  const current = tabs.indexOf(event.target);
+  const moves = { ArrowRight: current + 1, ArrowDown: current + 1, ArrowLeft: current - 1, ArrowUp: current - 1, Home: 0, End: tabs.length - 1 };
+  if (!(event.key in moves)) return;
+  event.preventDefault();
+  selectQuestion(tabs[(moves[event.key] + tabs.length) % tabs.length], true);
 });
 
 app.addEventListener('change', async event => {
   if (['pdf-input', 'folder-input'].includes(event.target.id)) upload(event.target.files);
   if (event.target.id === 'drive-input' && event.target.files[0]) {
     try {
+      setProgress('library', 'Reading the Drive list…', event.target.files[0].name);
       await upload(await readDriveList(event.target.files[0]), true);
     } catch (error) {
       notify(error.message || 'Could not read the Drive list.');
+    } finally {
+      if (!state.uploading) setProgress('library');
     }
   }
 });
@@ -765,13 +895,10 @@ app.addEventListener('submit', async event => {
       outlineController?.abort();
       await outlineJob;
     }
-    if (!state.working) outlineJob = buildOutline();
+    if (!state.working) outlineJob = buildOutline(true);
   }
   if (event.target.id === 'search-form') {
-    state.search = event.target.querySelector('input').value.trim();
-    state.results = searchPassages(state.search, state.readings);
-    render();
-    document.querySelector('#passage-query')?.focus();
+    runPassageSearch(event.target.querySelector('input').value.trim());
   }
 });
 
@@ -796,6 +923,8 @@ dialog.addEventListener('close', () => {
   captureURL = undefined;
   modalState = undefined;
   exportController?.abort();
+  setProgress('evidence');
+  setProgress('report');
   if (reportURL) {
     const url = reportURL;
     reportURL = undefined;
@@ -822,16 +951,24 @@ dialog.addEventListener('submit', async event => {
     meta.assigned = data.has('assigned');
     meta.confirmed = data.has('confirmed');
     const updated = { ...reading, meta };
+    const submitButton = event.target.querySelector('[type="submit"]');
+    submitButton.disabled = true;
+    setProgress('save-reading', 'Saving citation details…');
     try {
       if (reading.course) saveCourseMetadata(updated);
       else await saveReading(updated);
       state.readings = state.readings.map(item => item.id === updated.id ? updated : item);
       render();
-      if (event.target.dataset.back === 'true' && modalState) showEvidence(modalState.item, modalState);
-      else dialog.close();
+      if (event.target.isConnected && dialog.open) {
+        if (event.target.dataset.back === 'true' && modalState) showEvidence(modalState.item, modalState);
+        else dialog.close();
+      }
       notify('Citation details saved.');
     } catch (error) {
       notify('Could not save citation details.');
+    } finally {
+      submitButton.disabled = false;
+      setProgress('save-reading');
     }
   }
 });
@@ -856,6 +993,7 @@ document.addEventListener('click', async event => {
       document.querySelector('#research-prompt')?.focus();
       break;
     case 'language': showLanguage(); break;
+    case 'question': selectQuestion(trigger); break;
     case 'stop': outlineController?.abort(); break;
     case 'library-view': route('library'); break;
     case 'upload-library': route('library'); document.querySelector('#pdf-input')?.click(); break;
@@ -892,6 +1030,7 @@ document.addEventListener('click', async event => {
       break;
     case 'copy': {
       const selected = modalFormats.find(item => item.label === format);
+      setProgress('clipboard', 'Copying citation…');
       try {
         if (window.ClipboardItem && navigator.clipboard.write) {
           const item = new ClipboardItem({
@@ -905,6 +1044,8 @@ document.addEventListener('click', async event => {
         notify('Citation copied.');
       } catch (error) {
         notify('Clipboard access is unavailable. You can select and copy the citation text.');
+      } finally {
+        setProgress('clipboard');
       }
       break;
     }
@@ -927,19 +1068,27 @@ document.addEventListener('click', async event => {
       const reading = getReading(id);
       if (!reading || reading.course) break;
       showModal('Remove this reading?', 'READING LIBRARY', `<div class="dialog-form"><p>${escape(readingTitle(reading))} will be removed from this browser’s library and from its outline citations.</p>
+        ${progressMarkup('remove-reading')}
         <div class="dialog-actions">${button('Cancel', null, 'metadata', 'secondary', 'data-id="' + escape(id) + '"')}
         ${button('Remove reading', 'trash-2', 'confirm-remove', 'danger', 'data-id="' + escape(id) + '"')}</div></div>`);
       break;
     }
     case 'confirm-remove':
+      trigger.disabled = true;
+      setProgress('remove-reading', 'Removing the reading…');
       try {
         await removeReading(id);
         state.readings = state.readings.filter(item => item.id !== id);
         state.results = state.results.filter(item => item.readingId !== id);
-        dialog.close();
+        if (trigger.isConnected && dialog.open) dialog.close();
         render();
         notify('Reading removed.');
-      } catch (error) { notify('Could not remove the reading.'); }
+      } catch (error) {
+        notify('Could not remove the reading.');
+      } finally {
+        trigger.disabled = false;
+        setProgress('remove-reading');
+      }
       break;
     case 'export': exportOutline(); break;
     case 'export-markdown': exportMarkdown(); break;
@@ -952,6 +1101,7 @@ window.addEventListener('popstate', () => {
   render();
 });
 
+setProgress('startup', 'Opening the reading library…', 'Loading course readings and saved uploads.');
 render();
 Promise.allSettled([loadCourseReadings(), allReadings()]).then(([course, local]) => {
   const builtIn = course.status === 'fulfilled' ? course.value : [];
@@ -978,5 +1128,6 @@ Promise.allSettled([loadCourseReadings(), allReadings()]).then(([course, local])
     return { ...reading, blob: saved.blob, meta };
   }), ...uploads.filter(reading => !builtInIds.has(reading.id))];
   state.loaded = true;
+  setProgress('startup');
   render();
 });

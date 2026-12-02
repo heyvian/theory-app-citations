@@ -145,7 +145,7 @@ export async function prepareOutlineReport(outline, readings, progress, signal) 
   let screenshots = 0;
   for (const [index, item] of evidence.entries()) {
     signal.throwIfAborted();
-    progress(index + 1, evidence.length);
+    progress(index, evidence.length, item.title);
     if (item.bounds) {
       try {
         item.image = await imageURL(await renderEvidence(item.reading, item.page, item.bounds, item.lines));
@@ -156,6 +156,7 @@ export async function prepareOutlineReport(outline, readings, progress, signal) 
     }
   }
   signal.throwIfAborted();
+  progress(evidence.length, evidence.length);
   const entries = [...bibliography.values()].sort((a, b) =>
     a.segments.map(part => part.text).join('').localeCompare(b.segments.map(part => part.text).join('')));
   return { html: reportHTML(outline, sections, entries, outlineCoverage(outline, readings)), screenshots, total: evidence.length };

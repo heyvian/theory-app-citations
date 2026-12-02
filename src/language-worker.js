@@ -32,24 +32,43 @@ async function embed(extractor, passages) {
 
 self.onmessage = async ({ data: { queries, passages, indexURL, courseKey } }) => {
   try {
-    model ??= pipeline('feature-extraction', 'Xenova/bge-small-en-v1.5', { dtype: 'q8', device: 'wasm' });
+    model ??= pipeline('feature-extraction', 'Xenova/bge-small-en-v1.5', {
+      dtype: 'q8', device: 'wasm',
+      progress_callback(report) {
+        if (report.status === 'progress' && report.file?.endsWith('.onnx')) {
+          self.postMessage({ progress: 'Downloading the matching model…', completed: report.loaded, total: report.total });
+        }
+      },
+    });
     const [extractor, prebuiltIndex] = await Promise.all([model, courseIndex(indexURL, courseKey)]);
+    self.postMessage({ progress: 'Interpreting your prompt…' });
     const queryVectors = await embed(extractor, queries.map(query =>
       'Represent this sentence for searching relevant passages: ' + query));
     const similarities = (vector, scale = 1) => queryVectors.map(queryVector =>
       vector.reduce((sum, value, index) => sum + value * queryVector[index], 0) * scale);
     const bestScore = values => values[0] * 0.46 + Math.max(...values) * 0.54;
     const remaining = passages.filter(passage => !cache.has(passage.key));
+    const uploadProgress = completed => self.postMessage({
+      progress: 'Preparing uploaded passages…', completed, total: remaining.length, unit: 'passages',
+    });
+    if (remaining.length) uploadProgress(0);
     for (let index = 0; index < remaining.length; index += 12) {
       const batch = remaining.slice(index, index + 12);
       const vectors = await embed(extractor, batch.map(passage => passage.text));
       for (const [position, passage] of batch.entries()) cache.set(passage.key, vectors[position]);
-      self.postMessage({ progress: Math.min(index + batch.length, remaining.length), total: remaining.length });
+      uploadProgress(index + batch.length);
     }
     const scores = passages.map(passage => [passage.key, similarities(cache.get(passage.key))]);
-    const courseScores = prebuiltIndex.map(([readingId, page, start, end, vector, scale]) => ({
-      readingId, page, start, end, similarities: similarities(vector, scale),
-    }));
+    const courseProgress = completed => self.postMessage({
+      progress: 'Comparing course passages…', completed, total: prebuiltIndex.length, unit: 'passages',
+    });
+    const interval = Math.ceil(prebuiltIndex.length / 20);
+    if (prebuiltIndex.length) courseProgress(0);
+    const courseScores = prebuiltIndex.map(([readingId, page, start, end, vector, scale], index) => {
+      const values = similarities(vector, scale);
+      if ((index + 1) % interval === 0 || index + 1 === prebuiltIndex.length) courseProgress(index + 1);
+      return { readingId, page, start, end, similarities: values };
+    });
     const bestCourse = new Set(courseScores.toSorted((a, b) =>
       bestScore(b.similarities) - bestScore(a.similarities)).slice(0, 62));
     for (let index = 1; index < queryVectors.length; index++) {

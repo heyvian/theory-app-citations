@@ -10,6 +10,7 @@ function isMobileBrowser() {
 }
 
 export async function rankByMeaning(query, readings, progress, signal, answers) {
+  progress('Opening semantic matching…', 'Loading the model and course index.');
   const plan = interpretPrompt(query, answers);
   const { url: courseIndexURL, key: courseKey } = courseIndexAccess();
   const passages = retrievalPool(plan.evidencePrompt, readings.filter(reading => !reading.course || !courseIndexURL)).map(passage => ({
@@ -17,14 +18,12 @@ export async function rankByMeaning(query, readings, progress, signal, answers) 
     key: candidateKey(passage) + ':' + passage.text.length,
   }));
   if (!passages.length && !courseIndexURL) return [];
-  progress('Comparing the different parts of your prompt with the readings…');
   const request = { queries: plan.searches, passages: passages.map(({ key, text }) => ({ key, text })), indexURL: courseIndexURL, courseKey };
   let result;
   try {
     searchWorker ??= new Worker(new URL('./language-worker.js', import.meta.url), { type: 'module' });
     result = await withTimeout(signal, isMobileBrowser() ? 45000 : 120000, 'Semantic matching timed out.', taskSignal =>
-      requestWorker(searchWorker, request, taskSignal, ({ progress: compared, total }) =>
-        progress('Comparing passages ' + compared + ' of ' + total + '…')));
+      requestWorker(searchWorker, request, taskSignal, ({ progress: label, ...counts }) => progress(label, '', counts)));
   } catch (error) {
     searchWorker?.terminate();
     searchWorker = undefined;
@@ -119,7 +118,9 @@ async function promptWithBrowserModel(input, progress, signal, mobile) {
     ...options, signal,
     monitor(monitor) {
       monitor.addEventListener('downloadprogress', event => {
-        if (!signal.aborted) progress('Downloading the browser writing model · ' + Math.round(event.loaded * 100) + '%');
+        if (!signal.aborted) progress('Downloading the browser writing model…', '', {
+          completed: event.loaded, total: event.total || (event.loaded <= 1 ? 1 : undefined),
+        });
       });
     },
     initialPrompts: [{ role: 'system', content: instructions }],
@@ -161,7 +162,8 @@ export async function addSynthesis(outline, readings, progress, signal) {
   try {
     writingWorker ??= new Worker(new URL('./writing-worker.js', import.meta.url), { type: 'module' });
     const raw = await withTimeout(signal, 180000, 'The Qwen writing model timed out.', taskSignal =>
-      requestWorker(writingWorker, { instructions, input }, taskSignal, data => progress(data.progress)));
+      requestWorker(writingWorker, { instructions, input }, taskSignal,
+        ({ progress: label, detail, ...counts }) => progress(label, detail, counts)));
     return parseSynthesis(raw, outline);
   } catch (error) {
     writingWorker?.terminate();

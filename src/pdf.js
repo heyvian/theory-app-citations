@@ -126,6 +126,7 @@ export async function indexPdf(file, progress, supplied) {
       pdf.getPageLabels().catch(() => null),
     ]);
     const pages = [];
+    progress(0, pdf.numPages);
     for (let number = 1; number <= pdf.numPages; number++) {
       const page = await pdf.getPage(number);
       const viewport = page.getViewport({ scale: 1 });
@@ -172,8 +173,8 @@ async function recognizePdf(worker, reading, progress) {
   return withDocument(reading.blob, async pdf => {
     const targets = reading.pages.filter(needsOcr);
     const updates = new Map();
+    progress(0, targets.length);
     for (const [index, target] of targets.entries()) {
-      progress(index + 1, targets.length);
       const nativePage = await pdf.getPage(target.number);
       const viewport = nativePage.getViewport({ scale: 1700 / nativePage.getViewport({ scale: 1 }).width });
       const canvas = document.createElement('canvas');
@@ -197,6 +198,7 @@ async function recognizePdf(worker, reading, progress) {
       });
       canvas.width = canvas.height = 0;
       nativePage.cleanup();
+      progress(index + 1, targets.length);
     }
     const pages = reading.pages.map(page => updates.get(page.number) || page);
     return { ...reading, pages, detectedOffset: detectedNumbering(pages) };
@@ -268,8 +270,11 @@ async function originalPdf(reading) {
   return originalPdfCache.get(reading.id);
 }
 
-export async function renderEvidence(reading, pageNumber, region, highlightLines = []) {
-  return withDocument(await originalPdf(reading), async pdf => {
+export async function renderEvidence(reading, pageNumber, region, highlightLines = [], progress) {
+  progress?.('Opening the original PDF…');
+  const original = await originalPdf(reading);
+  progress?.('Rendering the PDF page…');
+  return withDocument(original, async pdf => {
     const page = await pdf.getPage(pageNumber);
     const base = page.getViewport({ scale: 1 });
     const viewport = page.getViewport({ scale: Math.min(3, 2200 / Math.max(base.width, base.height)) });
@@ -295,6 +300,7 @@ export async function renderEvidence(reading, pageNumber, region, highlightLines
       }
       context.restore();
     }
+    progress?.('Preparing the screenshot…');
     return new Promise((resolve, reject) => canvas.toBlob(blob => {
       canvas.width = canvas.height = 0;
       if (blob) resolve(blob);
