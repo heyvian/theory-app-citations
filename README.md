@@ -7,6 +7,8 @@ Margin is an ARCH 602 research workspace that runs in the browser. Add PDFs, rev
 - **Passage search** searches across indexed readings for a phrase or keywords and highlights the matching text. It works independently of outline generation.
 - **Citation desk** shows the original page or passage crop with optional highlights, transcript, Chicago 17 full and shortened notes and bibliography, APA 7 and MLA 9. Check the displayed metadata and printed page numbers before submitting. Chicago is the assignment's required style.
 
+The outline export produces a standalone HTML report with highlighted source screenshots, writing moves, Chicago notes, and a bibliography. Open it and choose **Print / Save PDF** for a printable copy. The export dialog also offers Markdown.
+
 PDFs, drafts, evidence images, and model inputs stay in the browser. OCR dependencies are served with the app. Optional model weights are downloaded from their publishers. Each browser has its own library, and clearing browser data removes it.
 
 ## Development

@@ -9,7 +9,8 @@ import {
   ChevronRight, TriangleAlert, Menu, Trash2, FolderOpen,
 } from 'lucide';
 import { allReadings, saveReading, removeReading, loadDraft, saveDraft } from './store.js';
-import { citationFormats, citationText, missingFields } from './citations.js';
+import { citationFormats, citationHtml, citationText, missingFields } from './citations.js';
+import { escapeHtml as escape } from './html.js';
 import { readDriveList, downloadDrivePdf } from './drive.js';
 import { courseCatalogURL, loadCourseReadings, saveCourseMetadata, CourseUnlockError } from './course.js';
 import { generateOutline, cleanQuery, candidateKey, outlineCoverage, searchPassages, searchHighlights } from './outline.js';
@@ -36,8 +37,6 @@ const state = {
   loaded: false, courseLocked: false, courseError: '', menu: false, search: '', results: [], busy: '', working: false, uploading: false,
 };
 const example = 'How should architects balance the reuse of existing buildings with the need for new public access? I want to test whether keeping a building’s existing structure can guide the design of a civic library.';
-const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
-  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const svg = name => '<i data-lucide="' + name + '" aria-hidden="true"></i>';
 const getPdf = () => import('./pdf.js');
 const getReading = id => state.readings.find(reading => reading.id === id);
@@ -49,6 +48,8 @@ let captureURL;
 let modalFormats = [];
 let modalState;
 let outlineController;
+let exportController;
+let reportURL;
 
 function persist() {
   const ok = saveDraft({ prompt: state.prompt, outline: state.outline, language: state.language, citationStyle: state.citationStyle });
@@ -397,13 +398,6 @@ function showMetadata(reading, fromEvidence = false) {
     </form>`, { wide: true });
 }
 
-function citationHtml(format) {
-  return format.segments.map(part =>
-    part.style === 'italic' ? '<i>' + escape(part.text) + '</i>' :
-      part.style === 'quote' ? '“' + escape(part.text) + '”' : escape(part.text),
-  ).join('');
-}
-
 function citationMarkup() {
   return modalFormats.filter(format => format.group === state.citationStyle).map(format => `
     <article class="citation-format"><div><h3>${format.label}</h3><p>${citationHtml(format)}</p></div>
@@ -616,7 +610,7 @@ function download(url, name) {
   link.click();
 }
 
-function exportOutline() {
+function exportMarkdown() {
   const outline = state.outline;
   if (!outline) return;
   getPdf().then(({ pageLocator, passageBounds }) => {
@@ -643,6 +637,49 @@ function exportOutline() {
     download(url, 'ARCH-602-essay-outline.md');
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   });
+}
+
+async function exportOutline() {
+  const outline = state.outline;
+  if (!outline) return;
+  if (!state.loaded) return notify('Wait for the readings to finish opening before exporting.');
+  exportController?.abort();
+  if (reportURL) URL.revokeObjectURL(reportURL);
+  reportURL = undefined;
+  const controller = new AbortController();
+  exportController = controller;
+  const { signal } = controller;
+  const markdownButton = button('Download Markdown', 'file-text', 'export-markdown');
+  showModal('Export outline', 'ESSAY WORKSPACE', `
+    <div class="dialog-form">
+      <p id="export-status" class="export-status" role="status">Building your report with source screenshots…</p>
+      <div class="dialog-actions">${markdownButton}</div>
+    </div>`);
+  const statusNode = dialog.querySelector('#export-status');
+  try {
+    const { prepareOutlineReport } = await import('./report.js');
+    const { html, screenshots, total } = await prepareOutlineReport(outline, [...state.readings], (current, count) => {
+      if (!signal.aborted) statusNode.textContent = 'Rendering source screenshot ' + current + ' of ' + count + '…';
+    }, signal);
+    if (signal.aborted || !dialog.open || !statusNode.isConnected) return;
+    reportURL = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+    const summary = screenshots < total ? screenshots + ' of ' + total + ' screenshots included. The report contains transcripts and citations for every source.'
+      : total ? 'The report includes ' + total + ' highlighted source ' + (total === 1 ? 'screenshot.' : 'screenshots.') : 'Your outline report is ready.';
+    showModal('Export outline', 'ESSAY WORKSPACE', `
+      <div class="dialog-form">
+        <p role="status">${summary}</p>
+        <p class="form-hint export-hint">Open the report and choose Print / Save PDF, or download the standalone HTML file.</p>
+        <div class="dialog-actions export-actions">
+          ${markdownButton}
+          <a class="button secondary" href="${escape(reportURL)}" download="ARCH-602-essay-outline.html">${svg('download')}<span>Download HTML</span></a>
+          <a class="button primary" href="${escape(reportURL)}" target="_blank" rel="noopener noreferrer">Open report</a>
+        </div>
+      </div>`);
+  } catch {
+    if (!signal.aborted && statusNode.isConnected) statusNode.textContent = 'Could not finish the illustrated report. You can still download the Markdown outline.';
+  } finally {
+    if (exportController === controller) exportController = undefined;
+  }
 }
 
 app.addEventListener('input', event => {
@@ -694,6 +731,12 @@ dialog.addEventListener('close', () => {
   if (captureURL) URL.revokeObjectURL(captureURL);
   captureURL = undefined;
   modalState = undefined;
+  exportController?.abort();
+  if (reportURL) {
+    const url = reportURL;
+    reportURL = undefined;
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
 });
 
 dialog.addEventListener('submit', async event => {
@@ -835,6 +878,7 @@ document.addEventListener('click', async event => {
       } catch (error) { notify('Could not remove the reading.'); }
       break;
     case 'export': exportOutline(); break;
+    case 'export-markdown': exportMarkdown(); break;
   }
 });
 

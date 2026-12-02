@@ -1,3 +1,5 @@
+import { escapeHtml } from './html.js';
+
 const trim = value => String(value || '').trim();
 const join = (parts, delimiter = ', ') => parts.filter(Boolean).join(delimiter);
 const quoted = text => [text, 'quote'];
@@ -145,4 +147,12 @@ export function citationFormats(meta, locator) {
 
 export function citationText(format) {
   return format.segments.map(part => part.style === 'quote' ? '“' + part.text + '”' : part.text).join('');
+}
+
+export function citationHtml(format) {
+  return format.segments.map(part => {
+    const text = escapeHtml(part.text);
+    if (part.style === 'italic') return '<i>' + text + '</i>';
+    return part.style === 'quote' ? '“' + text + '”' : text;
+  }).join('');
 }
