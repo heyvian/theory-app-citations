@@ -165,9 +165,15 @@ textarea::placeholder, input::placeholder { color: #77796e; }
 .follow-up-editor label { max-width: 62ch; font-size: 1.12rem; line-height: 1.4; font-weight: 620; color: #3c3345; }
 .follow-up-editor textarea { width: 100%; min-height: 104px; padding: 12px; border-color: #ddd5e6; background: #fcfaff; resize: vertical; font-size: 1rem; line-height: 1.5; }
 .follow-up-editor textarea::placeholder { color: #766a80; }
-.thesis-starter { width: fit-content; max-width: 100%; padding: 7px 10px; background: #f8f3fb; border-radius: 7px; color: #5d4675; font-size: .87rem; }
-.thesis-starter summary { cursor: pointer; font-weight: 650; }
-.thesis-starter p { margin-top: 6px; line-height: 1.45; }
+.thesis-check { width: fit-content; max-width: 100%; padding: 7px 10px; background: #f8f3fb; border-radius: 7px; color: #5d4675; font-size: .87rem; }
+.thesis-check summary { cursor: pointer; font-weight: 650; }
+.thesis-check ul { margin: 6px 0 2px; padding-inline-start: 19px; line-height: 1.5; }
+.thesis-check li + li { margin-top: 4px; }
+.thesis-example[open] { width: 100%; }
+.thesis-example-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr)); gap: 9px; margin-block: 8px; }
+.thesis-example-pair p { padding: 9px 11px; background: #fff; border: 1px solid #e9e1ef; border-radius: 6px; }
+.thesis-example-pair strong { display: block; margin-bottom: 3px; }
+.thesis-example p { line-height: 1.5; }
 .follow-up-actions { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 9px 14px; padding: 12px clamp(15px, 2.1vw, 26px); border-top: 1px solid #e9e2ef; }
 .follow-up-actions > p { color: #65586f; font-size: .85rem; }
 .follow-up-actions .operation-progress { width: 100%; }
@@ -182,6 +188,9 @@ textarea::placeholder, input::placeholder { color: #77796e; }
   .follow-up-actions > p { flex-basis: 100%; }
 }
 .outline-answer p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.outline-source-notes { margin-bottom: 13px; padding: 13px 16px; }
+.outline-source-notes summary { cursor: pointer; font-weight: 680; }
+.outline-source-notes p { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .92rem; line-height: 1.5; }
 .empty { background: #f9f9f5; border: 1px dashed #d6d8cc; border-radius: 12px; display: flex; align-items: center; flex-direction: column; justify-content: center; text-align: center; min-height: 158px; padding: 21px; gap: 7px; }
 .empty-icon { margin-bottom: 3px; }
 .empty h3 { font-size: .99rem; font-weight: 740; }

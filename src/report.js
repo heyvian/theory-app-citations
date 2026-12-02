@@ -45,7 +45,7 @@ function evidenceMarkup(item, labels) {
 }
 
 function reportHTML(outline, sections, bibliography, coverage) {
-  const thesis = outline.synthesis?.thesis || outline.workingThesis;
+  const thesis = outline.thesisDraft;
   const labels = new Set(sections.flatMap(section => section.evidence.map(item => item.label)));
   const contents = sections.map((section, index) => '<li><a href="#section-' + (index + 1) + '">' + escape(section.title) + '</a></li>').join('');
   const bibliographyBlock = bibliography.length
@@ -74,7 +74,7 @@ ${styles}
     <h1>Essay outline</h1>
     <div class="focus">
       <div><h2>Research focus</h2><p>${escape(outline.query)}</p></div>
-      ${thesis ? '<div class="thesis"><h2>Working thesis to test</h2><p>' + linkEvidence(thesis, labels) + '</p></div>' : ''}
+      ${thesis ? '<div class="thesis"><h2>Your thesis</h2><p>' + linkEvidence(thesis, labels) + '</p></div>' : ''}
     </div>
   </header>
   <section aria-label="Assignment coverage">
@@ -85,6 +85,7 @@ ${styles}
     </div>
     ${coverage.sessions.length ? '<p class="sessions">' + escape(coverage.sessions.join(' · ')) + '</p>' : ''}
   </section>
+  ${outline.sourceNotes ? '<section class="outline-section panel"><div class="section-plan"><h2>Your reading notes and citations</h2><p>' + escape(outline.sourceNotes).replace(/\n/g, '<br>') + '</p></div></section>' : ''}
   <nav class="contents panel" aria-label="Outline contents"><h2>Outline contents</h2><ul>${contents}${bibliographyBlock ? '<li><a href="#bibliography">Bibliography</a></li>' : ''}</ul></nav>
   ${sections.map((section, index) => `<section class="outline-section panel" id="section-${index + 1}">
     <div class="section-plan">
@@ -113,7 +114,7 @@ export async function prepareOutlineReport(outline, readings, progress, signal) 
   const sections = outline.sections.map((section, sectionIndex) => ({
     ...section,
     question: outline.questions?.find(question => question.section === sectionIndex)?.question,
-    move: outline.synthesis?.moves?.[sectionIndex] || section.task,
+    move: section.task,
     evidence: section.evidence.flatMap((passage, index) => {
       const reading = sources.get(passage.readingId);
       const page = reading?.pages.find(sourcePage => sourcePage.number === passage.page);

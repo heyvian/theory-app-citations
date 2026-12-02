@@ -18,6 +18,7 @@ import { rankByMeaning, addSynthesis } from './language.js';
 import { requestWorker, withTimeout } from './workers.js';
 import { identifyEdition } from './source-editions.js';
 import { progressMarkup, setProgress } from './progress.js';
+import { sourceNotesQuestion, thesisDraftQuestion } from './argument.js';
 
 const icons = { LayoutPanelTop, LibraryBig, Quote, Search, FileText,
   CircleHelp, Plus, Sparkles, Check, BookOpen, Upload, Settings2, X, Image, Copy,
@@ -27,6 +28,11 @@ const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
 const notices = document.querySelector('#notices');
 const initial = loadDraft();
+const savedQuestions = initial.outline?.questions;
+if (savedQuestions?.length) {
+  if (!savedQuestions.some(({ id }) => id === sourceNotesQuestion.id)) savedQuestions.splice(1, 0, sourceNotesQuestion);
+  if (!savedQuestions.some(({ id }) => id === thesisDraftQuestion.id)) savedQuestions.push(thesisDraftQuestion);
+}
 const urlView = location.hash.slice(1);
 const views = [
   ['workspace', 'Essay workspace', 'layout-panel-top'],
@@ -47,23 +53,37 @@ const thesisSteps = {
   position: {
     title: 'Make a claim',
     guidance: 'State a judgment a reasonable reader could disagree with. Make clear what you think should change or what should guide the design.',
-    starter: 'In [context], architects should [take a position or make a change].',
+    checks: ['Circle the verb that makes your claim. If it only names a topic, write the decision or judgment you would defend.'],
+  },
+  sources: {
+    title: 'Bring in your sources',
+    guidance: 'Record the author, title, and page or section for readings you want to use. For each source, name the idea you took from it and whether it supports, complicates, or challenges your position.',
+    checks: ['Check that you can find each passage again. Add PDFs for outside readings to the Reading library to let Margin match their passages.'],
   },
   criteria: {
     title: 'Give a reason',
     guidance: 'Explain why the claim matters and what evidence would support it. Identify a reading, observation, or comparison that helps you make that case.',
-    starter: 'This matters because [consequence]. I would judge it by [specific evidence or criteria].',
+    checks: ['Underline your reason. Name a reading or observation that could support it, then explain the connection in your own words.'],
   },
   application: {
     title: 'Set the scope',
     guidance: 'Name the project, conditions, or people your claim applies to. One specific design decision gives the reader a way to see what follows from your argument.',
-    starter: 'I will test this claim in [place or situation] by comparing [two design options].',
+    checks: ['Check where and for whom your claim holds. Narrow it to the project or conditions your evidence can address.'],
   },
   reflection: {
     title: 'Test and qualify the claim',
-    guidance: 'Name an observation or counterexample that could change your mind. Then check that your thesis states a claim and a reason in one or two sentences, with enough scope to show where it holds.',
-    starter: 'In [context], architects should [claim] because [reason]. The claim depends on [condition the design test could challenge].',
-    example: 'A civic library retrofit should retain usable structural bays where they can support an accessible entrance, because keeping them in service reduces the need for new construction.',
+    guidance: 'Name an observation or counterexample that could change your mind. Use it to decide whether to narrow the claim, change your reason, or reconsider the design decision.',
+    checks: ['Describe what you would observe and why it matters to your claim. A specific result gives you something to test and revise.'],
+  },
+  draft: {
+    title: 'Write and revise your thesis',
+    guidance: 'Put your claim and reason in one or two sentences. Name the conditions where the claim holds. Then read your draft aloud and check that every phrase helps the reader understand the argument.',
+    checks: [
+      'Point to the words that state a position someone could dispute.',
+      'Find the reason you give and identify the evidence you can bring to it.',
+      'Check that the scope fits the essay and your chosen design decision.',
+      'Use your revision test to decide whether the wording needs a qualification.',
+    ],
   },
 };
 const svg = name => '<i data-lucide="' + name + '" aria-hidden="true"></i>';
@@ -226,25 +246,25 @@ function empty(icon, title, copy, action = '') {
 function outlineMarkup() {
   const outline = state.outline;
   const coverage = outlineCoverage(outline, state.readings);
-  const thesis = outline.synthesis?.thesis || outline.workingThesis;
+  const thesis = outline.thesisDraft;
   const changed = outline.readingIds.length !== state.readings.length || outline.readingIds.some(id => !getReading(id));
   return `
     <div class="outline-focus panel">
       <div class="section-icon olive">${svg('sparkles')}</div>
-      <div class="outline-focus-text"><h3>${thesis ? 'Working thesis to test' : 'Research focus'}</h3><p>${escape(thesis || outline.query)}</p></div>
+      <div class="outline-focus-text"><h3>${thesis ? 'Your thesis' : 'Research focus'}</h3><p>${escape(thesis || outline.query)}</p></div>
       ${outline.questions?.length ? button('Thesis guide', 'book-open', 'thesis-guide', 'light', 'aria-controls="outline-questions"') : ''}
     </div>
     ${changed ? '<p class="callout">' + svg('triangle-alert') + ' Your library has changed. Generate the outline again to include new or removed readings.</p>' : ''}
     ${coverage.assigned < 8 || coverage.sessions.length !== 3 ? '<p class="callout">' + svg('triangle-alert') + ' This outline cites ' + coverage.assigned + ' assigned ' + (coverage.assigned === 1 ? 'reading' : 'readings') + ' across ' + coverage.sessions.length + ' tagged ' + (coverage.sessions.length === 1 ? 'session' : 'sessions') + (coverage.untagged ? '. ' + coverage.untagged + ' cited readings still need a session tag.' : '.') + '</p>' : ''}
     ${outline.questions?.length ? followUpMarkup(outline) : ''}
+    ${outline.sourceNotes ? '<details class="panel outline-source-notes"><summary>Your reading notes and citations</summary><p>' + escape(outline.sourceNotes) + '</p></details>' : ''}
     ${outline.sections.map((section, index) => {
       const evidence = section.evidence.filter(item => getReading(item.readingId));
-      const move = outline.synthesis?.moves?.[index] || section.task;
       return `<article class="panel outline-section">
         <header><span class="outline-index">${formatNumber(index + 1)}</span><div><h3>${section.title}</h3><p>${section.range}</p></div></header>
         ${section.answer ? '<div class="outline-answer"><strong>' + escape(section.answer.label) + '</strong><p>' + escape(section.answer.text) + '</p></div>'
           : '<p>' + escape(section.prompt) + '</p>'}
-        ${move ? '<p class="writing-move">' + escape(move) + '</p>' : ''}
+        ${section.task ? '<p class="writing-move">' + escape(section.task) + '</p>' : ''}
         ${evidence.length ? '<div class="section-evidence">' + evidence.map(item => evidenceCard(item, 'outline', 'S' + (index + 1) + 'P' + (section.evidence.indexOf(item) + 1))).join('') + '</div>' :
           index > 0 && index < 4 ? '<p class="no-evidence">Look for a passage that supports this move before drafting this section.</p>' : ''}
       </article>`;
@@ -281,14 +301,22 @@ function followUpMarkup(outline) {
             <label for="outline-answer-${id}">${escape(question)}</label>
             <textarea id="outline-answer-${id}" name="${id}" rows="4" maxlength="1800" placeholder="Write your answer…"
               ${step ? 'aria-describedby="thesis-guidance-' + id + '"' : ''}>${escape(answers[id] || '')}</textarea>
-            ${step ? `<details class="thesis-starter"><summary>${step.example ? 'Sentence starter and example' : 'Sentence starter'}</summary>
-              <p>${escape(step.starter)}</p>${step.example ? '<p><strong>Example</strong> ' + escape(step.example) + '</p>' : ''}
+            ${step ? `<details class="thesis-check"><summary>${id === 'draft' ? 'Revision checklist' : 'Check this step'}</summary>
+              <ul>${step.checks.map(check => '<li>' + escape(check) + '</li>').join('')}</ul>
+            </details>` : ''}
+            ${id === 'draft' ? `<details class="thesis-check thesis-example">
+              <summary>See a weak and a strong thesis</summary>
+              <div class="thesis-example-pair">
+                <p><strong>Weak</strong>“School lunches are important.” This names a topic and leaves the reader guessing what the writer wants to change.</p>
+                <p><strong>Stronger</strong>“A high school should give all students the same amount of time to eat after they collect lunch, because long serving lines can leave some students with less time to eat.”</p>
+              </div>
+              <p>The stronger thesis proposes a change, limits it to lunch at a high school, and gives a reason the writer can test by timing the serving lines and how long students have to eat.</p>
             </details>` : ''}
           </section>`;
         }).join('')}
       </div>
       <div class="follow-up-actions">
-        <p>Your answers refine the thesis and reading matches.</p>
+        <p>Updating uses your answers, sources, and thesis draft to match the readings.</p>
         <div class="thesis-controls">
           ${button('Next step', null, 'thesis-next', 'secondary', active === outline.questions.at(-1).id ? 'hidden' : '')}
           ${state.updatingAnswers && !state.refining ? button('Stop', 'x', 'stop') :
@@ -796,14 +824,13 @@ function exportMarkdown() {
   setProgress('markdown', 'Preparing the Markdown outline…');
   getPdf().then(({ pageLocator, passageBounds }) => {
     const lines = ['# ARCH 602 Design Theory Essay Outline', '', 'Research prompt: ' + outline.query, ''];
-    const thesis = outline.synthesis?.thesis || outline.workingThesis;
-    if (thesis) lines.push('Working thesis: ' + thesis, '');
+    if (outline.thesisDraft) lines.push('## Your thesis', '', outline.thesisDraft, '');
+    if (outline.sourceNotes) lines.push('## Your reading notes and citations', '', outline.sourceNotes, '');
     const bibliography = new Map();
     for (const [index, section] of outline.sections.entries()) {
       lines.push('## ' + (index + 1) + '. ' + section.title + ' (' + section.range + ')', '');
       lines.push(section.answer ? '**' + section.answer.label + '**\n\n' + section.answer.text : section.prompt, '');
-      const move = outline.synthesis?.moves?.[index] || section.task;
-      if (move) lines.push(move, '');
+      if (section.task) lines.push(section.task, '');
       for (const item of section.evidence) {
         const reading = getReading(item.readingId);
         if (!reading) continue;

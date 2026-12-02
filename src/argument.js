@@ -47,11 +47,23 @@ const representationPassages = [
   },
 ];
 
+export const thesisDraftQuestion = {
+  id: 'draft', label: 'Thesis draft',
+  question: 'Write the one or two sentences you want your essay to defend.',
+};
+
+export const sourceNotesQuestion = {
+  id: 'sources', label: 'Readings and citations',
+  question: 'Which ideas from the course readings or your own sources have you already gathered? Add your citations or notes and explain how they relate to your claim.',
+};
+
 const generalQuestions = [
   { id: 'position', section: 1, label: 'Your position', question: 'What is the strongest claim you already want to make, and what would someone who disagreed with it say?' },
+  sourceNotesQuestion,
   { id: 'criteria', section: 2, label: 'Your criteria', question: 'What two things would you look for to decide whether a design puts your position into practice?' },
   { id: 'application', section: 3, label: 'Your design decision', question: 'Which project or situation will you use, and what specific design options do you want to compare?' },
   { id: 'reflection', section: 4, label: 'Your revision test', question: 'What observation would make you revise your preferred option or your argument?' },
+  thesisDraftQuestion,
 ];
 
 export function argumentGuidance(focus) {
@@ -59,22 +71,21 @@ export function argumentGuidance(focus) {
     const grid = /nine[\s-]+square/i.test(focus);
     const mural = /\bmural\w*\b/i.test(focus);
     return {
-      thesis: 'Architectural judgment should give weight to how people perceive and use places. When orthographic drawing becomes the measure of architectural expertise, it can obscure contributions that shape that experience.',
       searches: [
         { role: 'position', text: grid ? 'the nine-square grid Wittkower typological order architectural representation disciplinary authority' : 'architectural drawings representation disciplinary authority and evidence of occupation' },
         { role: 'criteria', text: 'architecture perception through use touch sight and habit bodily experience' },
         { role: 'tension', text: mural ? 'mural sculpture expanded field architecture landscape disciplinary boundaries public art' : 'architectural media shape perception materiality and movements' },
       ],
       passages: representationPassages.filter(item => mural || item.title !== 'Sculpture in the Expanded Field'),
-      questions: generalQuestions.map((question, index) => ({
+      questions: generalQuestions.map(question => ({
         ...question,
-        question: [
-          'What does ' + (grid ? 'the nine-square grid' : 'an orthographic drawing') + ' help an architect recognize, and when does the convention start to decide whose knowledge counts?' +
+        question: ({
+          position: 'What does ' + (grid ? 'the nine-square grid' : 'an orthographic drawing') + ' help an architect recognize, and when does the convention start to decide whose knowledge counts?' +
             (mural ? ' Where does your muralist example fit?' : ''),
-          'In your own examples, what would a drawing reveal? What would you need to hear, experience, or learn from someone who uses the place?',
-          'Which place from your experience would you use to test the argument, and what two versions of one design decision would you compare?',
-          'What would have to happen when people use the place to make you revise that decision or the argument behind it?',
-        ][index],
+          criteria: 'In your own examples, what would a drawing reveal? What would you need to hear, experience, or learn from someone who uses the place?',
+          application: 'Which place from your experience would you use to test the argument, and what two versions of one design decision would you compare?',
+          reflection: 'What would have to happen when people use the place to make you revise that decision or the argument behind it?',
+        })[question.id] || question.question,
       })),
     };
   }
@@ -85,11 +96,7 @@ export function argumentGuidance(focus) {
     criteria: 'Whose access, ability to make decisions, and maintenance work matter in the place you are writing about?',
     application: 'Where would you test your idea about shared use or care, and which design decision could make a difference there?',
   } : {};
-  const thesis = reuse.test(focus) && /\b(?:access\w*|public|usability)\b/i.test(focus)
-    ? 'A retrofit should judge the value of retaining existing fabric alongside how well the building can serve its users.'
-    : commons.test(focus) && /\b(?:care|maintenance|access\w*|shared use)\b/i.test(focus)
-      ? 'The value of a shared space depends on who can use it and who has the means to care for it.' : '';
-  return { thesis, questions: generalQuestions.map(question => ({ ...question, question: alternatives[question.id] || question.question })) };
+  return { questions: generalQuestions.map(question => ({ ...question, question: alternatives[question.id] || question.question })) };
 }
 
 export function passageUse(text, terms, section, plan) {

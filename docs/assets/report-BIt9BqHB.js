@@ -1,4 +1,4 @@
-import{a as e,c as t,n,o as r,s as i}from"./index-8xy5lFq3.js";import{pageLocator as a,passageBounds as o,renderEvidence as s}from"./pdf-DmsOsTe3.js";var c=`:root {
+import{a as e,c as t,n,o as r,s as i}from"./index-CyHIS7sd.js";import{pageLocator as a,passageBounds as o,renderEvidence as s}from"./pdf-B0-GmS0f.js";var c=`:root {
   --paper: #fff;
   --background: #f6f6f1;
   --ink: #242620;
@@ -106,7 +106,7 @@ h1 { font: 400 clamp(2.7rem, 7vw, 4.5rem)/.95 var(--serif); letter-spacing: -.02
     <p class="note"><span class="note-number">${e.number}.</span>${r(e.note)}</p>
     ${e.warning?`<p class="note-warning">`+t(e.warning)+`</p>`:``}
     <details class="formats"><summary>Other citation formats</summary><dl>${s}</dl></details>
-  </article>`}function m(e,n,i,a){let o=e.synthesis?.thesis||e.workingThesis,s=new Set(n.flatMap(e=>e.evidence.map(e=>e.label))),d=n.map((e,n)=>`<li><a href="#section-`+(n+1)+`">`+t(e.title)+`</a></li>`).join(``),m=i.length?`<section class="bibliography panel" id="bibliography"><h2>Chicago bibliography</h2><ol>${i.map(e=>`<li>`+r(e)+`</li>`).join(``)}</ol></section>`:``;return`<!doctype html>
+  </article>`}function m(e,n,i,a){let o=e.thesisDraft,s=new Set(n.flatMap(e=>e.evidence.map(e=>e.label))),d=n.map((e,n)=>`<li><a href="#section-`+(n+1)+`">`+t(e.title)+`</a></li>`).join(``),m=i.length?`<section class="bibliography panel" id="bibliography"><h2>Chicago bibliography</h2><ol>${i.map(e=>`<li>`+r(e)+`</li>`).join(``)}</ol></section>`:``;return`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -129,7 +129,7 @@ ${c}
     <h1>Essay outline</h1>
     <div class="focus">
       <div><h2>Research focus</h2><p>${t(e.query)}</p></div>
-      ${o?`<div class="thesis"><h2>Working thesis to test</h2><p>`+f(o,s)+`</p></div>`:``}
+      ${o?`<div class="thesis"><h2>Your thesis</h2><p>`+f(o,s)+`</p></div>`:``}
     </div>
   </header>
   <section aria-label="Assignment coverage">
@@ -140,6 +140,7 @@ ${c}
     </div>
     ${a.sessions.length?`<p class="sessions">`+t(a.sessions.join(` · `))+`</p>`:``}
   </section>
+  ${e.sourceNotes?`<section class="outline-section panel"><div class="section-plan"><h2>Your reading notes and citations</h2><p>`+t(e.sourceNotes).replace(/\n/g,`<br>`)+`</p></div></section>`:``}
   <nav class="contents panel" aria-label="Outline contents"><h2>Outline contents</h2><ul>${d}${m?`<li><a href="#bibliography">Bibliography</a></li>`:``}</ul></nav>
   ${n.map((e,n)=>`<section class="outline-section panel" id="section-${n+1}">
     <div class="section-plan">
@@ -156,4 +157,4 @@ ${c}
   window.print();
 });<\/script>
 </body>
-</html>`}async function h(t,r,c,l){let u=new Map(r.map(e=>[e.id,e])),f=new Map,p=0,h=t.sections.map((n,r)=>({...n,question:t.questions?.find(e=>e.section===r)?.question,move:t.synthesis?.moves?.[r]||n.task,evidence:n.evidence.flatMap((n,s)=>{let c=u.get(n.readingId),l=c?.pages.find(e=>e.number===n.page);if(!l)return[];let d=l.lines.slice(n.start,n.end+1),m=d.length?o(l,n.start,n.end):void 0,h=a(c,l,m),g=e(c.meta,h),_=c.meta.courseReadingKey||c.id,v=f.has(_)?g[1]:g[0];f.set(_,g[2]);let y=`S`+(r+1)+`P`+(s+1),b=i(c.meta),x=[b.length?`Check publication details. Missing `+b.join(`, `)+`.`:``,h.provisional?`Confirm the printed page number for this citation.`:``,!b.length&&!c.meta.confirmed&&!h.provisional?`Check publication details against the original PDF.`:``].filter(Boolean).join(` `);return[{label:y,number:++p,reading:c,locator:h,formats:g,note:v,bounds:m,lines:d,warning:x,page:l.number,ocr:l.ocr,fileName:c.fileName,driveId:c.driveId,title:c.meta.readingLabel||c.meta.title||c.fileName,author:c.meta.authors,session:c.meta.session,text:n.text,use:t.synthesis?.uses?.[y]||n.use}]})})),g=h.flatMap(e=>e.evidence),_=0;for(let[e,t]of g.entries())if(l.throwIfAborted(),c(e,g.length,t.title),t.bounds)try{t.image=await d(await s(t.reading,t.page,t.bounds,t.lines)),_++}catch{}return l.throwIfAborted(),c(g.length,g.length),{html:m(t,h,[...f.values()].sort((e,t)=>e.segments.map(e=>e.text).join(``).localeCompare(t.segments.map(e=>e.text).join(``))),n(t,r)),screenshots:_,total:g.length}}export{h as prepareOutlineReport};
+</html>`}async function h(t,r,c,l){let u=new Map(r.map(e=>[e.id,e])),f=new Map,p=0,h=t.sections.map((n,r)=>({...n,question:t.questions?.find(e=>e.section===r)?.question,move:n.task,evidence:n.evidence.flatMap((n,s)=>{let c=u.get(n.readingId),l=c?.pages.find(e=>e.number===n.page);if(!l)return[];let d=l.lines.slice(n.start,n.end+1),m=d.length?o(l,n.start,n.end):void 0,h=a(c,l,m),g=e(c.meta,h),_=c.meta.courseReadingKey||c.id,v=f.has(_)?g[1]:g[0];f.set(_,g[2]);let y=`S`+(r+1)+`P`+(s+1),b=i(c.meta),x=[b.length?`Check publication details. Missing `+b.join(`, `)+`.`:``,h.provisional?`Confirm the printed page number for this citation.`:``,!b.length&&!c.meta.confirmed&&!h.provisional?`Check publication details against the original PDF.`:``].filter(Boolean).join(` `);return[{label:y,number:++p,reading:c,locator:h,formats:g,note:v,bounds:m,lines:d,warning:x,page:l.number,ocr:l.ocr,fileName:c.fileName,driveId:c.driveId,title:c.meta.readingLabel||c.meta.title||c.fileName,author:c.meta.authors,session:c.meta.session,text:n.text,use:t.synthesis?.uses?.[y]||n.use}]})})),g=h.flatMap(e=>e.evidence),_=0;for(let[e,t]of g.entries())if(l.throwIfAborted(),c(e,g.length,t.title),t.bounds)try{t.image=await d(await s(t.reading,t.page,t.bounds,t.lines)),_++}catch{}return l.throwIfAborted(),c(g.length,g.length),{html:m(t,h,[...f.values()].sort((e,t)=>e.segments.map(e=>e.text).join(``).localeCompare(t.segments.map(e=>e.text).join(``))),n(t,r)),screenshots:_,total:g.length}}export{h as prepareOutlineReport};

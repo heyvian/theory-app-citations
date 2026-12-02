@@ -62,7 +62,8 @@ export function interpretPrompt(query, answers = {}) {
   const guidance = argumentGuidance(focus);
   const responses = guidance.questions.flatMap(({ id }) => {
     const text = answers[id]?.trim().slice(0, 1800);
-    return text ? [{ text, role: id === 'reflection' ? 'tension' : id, answer: true }] : [];
+    const role = id === 'reflection' ? 'tension' : ['draft', 'sources'].includes(id) ? 'position' : id;
+    return text ? [{ id, text, role, answer: true }] : [];
   });
   const evidencePrompt = [focus, ...responses.map(({ text }) => text)].join('\n\n');
   const clauses = focus.split(/\s*[\n;]+\s*|(?<=[.!?])\s+|\s+(?=(?:but|whereas|however|then)\b)/i)
@@ -79,7 +80,12 @@ export function interpretPrompt(query, answers = {}) {
     ...classified,
   ])].slice(0, 8);
   const searches = new Map([[focus.slice(0, 720), facets.find(facet => facet.text === focus)?.role]]);
-  for (const { text, role } of responses) searches.set(text.slice(0, 720), role);
+  const preferred = ['draft', 'sources'];
+  const orderedResponses = [
+    ...responses.filter(({ id }) => preferred.includes(id)),
+    ...responses.filter(({ id }) => !preferred.includes(id)),
+  ];
+  for (const { text, role } of orderedResponses) searches.set(text.slice(0, 720), role);
   for (const { text, role } of guidance.searches || []) searches.set(text, role);
   for (const { text, role } of facets) {
     if (role !== 'tension') continue;
@@ -197,10 +203,16 @@ export function generateOutline(query, readings, semantic = [], answers = {}) {
     })).filter(facet => facet.hits.length);
   }
   const rawTerms = new Set(words(evidencePrompt, false).map(word => word.raw));
-  const focusTitle = evidencePrompt.toLocaleLowerCase();
+  const focusTitle = normalizedProse(evidencePrompt);
+  const sourceNotes = answers.sources?.trim();
+  const references = normalizedProse(sourceNotes || '');
   const names = new Set();
+  const citedReadings = new Set();
   const namedReadings = new Set(readings.filter(reading => {
-    const title = reading.meta.title?.toLocaleLowerCase();
+    const title = normalizedProse(reading.meta.title || '');
+    const identifiers = [title.length >= 12 ? title : '', reading.meta.doi, reading.meta.url]
+      .filter(Boolean).map(normalizedProse);
+    if (identifiers.some(identifier => identifier && references.includes(identifier))) citedReadings.add(reading.id);
     const matchingAuthors = (reading.meta.authors || '').split(';').flatMap(author => {
       const name = author.trim().split(',')[0];
       const surname = name.split(/\s+/).at(-1).toLocaleLowerCase();
@@ -299,9 +311,9 @@ export function generateOutline(query, readings, semantic = [], answers = {}) {
       semanticRole: result.semanticRole,
     });
   }
-  const evidencePool = [...combined.values()].map(candidate => namedReadings.has(candidate.readingId)
-    ? { ...candidate, score: candidate.score + 7 }
-    : candidate);
+  const evidencePool = [...combined.values()].map(candidate => ({
+    ...candidate, score: candidate.score + (citedReadings.has(candidate.readingId) ? 15 : namedReadings.has(candidate.readingId) ? 7 : 0),
+  }));
   const sessionByReading = new Map(readings.map(reading => [reading.id, reading.meta.assigned && reading.meta.session ? reading.meta.session.trim().toLowerCase() : '']));
   const workByReading = new Map(readings.map(reading => [reading.id, reading.meta.courseReadingKey || reading.id]));
   const chosenSessions = chooseSessions(evidencePool, sessionByReading, workByReading);
@@ -343,7 +355,7 @@ export function generateOutline(query, readings, semantic = [], answers = {}) {
     for (let section = 0; section < bySection.length; section++) {
       if (bySection[section].length > position) continue;
       const ranked = rankedFor(section).filter(({ candidate, topicalFit }) =>
-        candidate.anchor || namedReadings.has(candidate.readingId) ||
+        candidate.anchor || namedReadings.has(candidate.readingId) || citedReadings.has(candidate.readingId) ||
         candidate.terms.length >= Math.max(1, Math.min(guidance.passages ? 3 : 2, terms.size)) ||
         topicalFit >= 2 || candidate.similarity >= 0.65);
       const newSession = position === 0 && ranked.find(item => item.session && !assignedSessions.has(item.session));
@@ -400,12 +412,11 @@ export function generateOutline(query, readings, semantic = [], answers = {}) {
   ];
   for (const question of guidance.questions) {
     const answer = answers[question.id]?.trim();
-    if (answer) sections[question.section].answer = { label: question.label, text: answer };
+    if (answer && question.section !== undefined) sections[question.section].answer = { label: question.label, text: answer };
   }
-  const statedPosition = intent.facets.find(({ text, role, answer }) =>
-    role === 'position' && !answer && /\b(?:should|must|I argue|I think|I believe)\b/i.test(text) && !text.endsWith('?'))?.text;
-  const workingThesis = answers.position?.trim() || guidance.thesis || statedPosition;
-  return { query: focus, created: Date.now(), readingIds, keyTopics, facets: intent.facets, workingThesis, questions: guidance.questions, sections };
+  const thesisDraft = answers.draft?.trim();
+  return { query: focus, created: Date.now(), readingIds, keyTopics, facets: intent.facets,
+    thesisDraft, sourceNotes, questions: guidance.questions, sections };
 }
 
 export const candidateKey = candidate => [candidate.readingId, candidate.page, candidate.start, candidate.end].join(':');
