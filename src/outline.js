@@ -1,6 +1,7 @@
 import { argumentGuidance, passageUse } from './argument.js';
 import { courseSessionLabel } from './sessions.js';
 import { needsOcr } from './reading-pages.js';
+import { preparedMatches } from './research-topics.js';
 
 const stop = new Set(('about according across after again all also am among an and any another are around as ask at away be because become becomes been before being both but by can could describe did do does done down each either enough etc even ever few for from had has have he her here him his how i if in into is it its itself just less like may me might more most much must my near need neither no nor not now of off on once one only or other ought our out over own quite rather really remain same several she should since so some still such than that the their them then there these they this those through to too under until up upon us use very was we well were what whatever when where whether which while who whom whose why will with within without won would yet you your essay research question thesis argument architecture architectural design project theory framework ideas want think explore explain discuss looking different example').split(' '));
 const conceptGroups = [
@@ -186,7 +187,7 @@ function repeatsResearchPrompt(reading, prompt) {
   return matched.length >= 3 && sum(matched) > Math.min(prompt.length, sum(lines)) * 0.45;
 }
 
-export function generateOutline(query, readings, semantic = [], answers = {}) {
+export function generateOutline(query, readings, semantic = [], answers = {}, guide) {
   const intent = interpretPrompt(query, answers);
   const { focus, guidance, evidencePrompt } = intent;
   const readingIds = readings.map(reading => reading.id);
@@ -296,14 +297,32 @@ export function generateOutline(query, readings, semantic = [], answers = {}) {
   });
 
   const combined = new Map(candidates.map(candidate => [candidateKey(candidate), candidate]));
-  const eligibleIds = new Set(readings.map(reading => reading.id));
+  const eligible = new Map(readings.map(reading => [reading.id, reading]));
+  for (const match of preparedMatches(intent, guide, readings)) {
+    const key = candidateKey(match);
+    const previous = combined.get(key);
+    if (previous?.topicScore >= match.topicScore) continue;
+    const source = eligible.get(match.readingId);
+    const text = passageText(source.pages[match.page - 1], match.start, match.end);
+    const direct = new Set(words(text).map(word => word.key));
+    combined.set(key, {
+      text,
+      terms: [...terms].filter(([term]) => direct.has(term)).map(([, word]) => word),
+      facets: matchIntent(direct),
+      cues: skillCue.map(expression => Math.min(3, (text.match(expression) || []).length)),
+      ...previous,
+      ...match,
+      score: (previous?.score || 0) - (previous?.topicScore || 0) + match.topicScore,
+    });
+  }
   for (const result of semantic) {
-    if (!eligibleIds.has(result.readingId)) continue;
+    if (!eligible.has(result.readingId)) continue;
     const key = candidateKey(result);
     const previous = combined.get(key);
     const direct = new Set(words(result.text).map(word => word.key));
     const semanticScore = (result.similarity - 0.45) * 20;
-    combined.set(key, previous ? { ...previous, score: previous.score + semanticScore, semantic: true, semanticRole: result.semanticRole } : {
+    combined.set(key, previous ? { ...previous, score: previous.score + semanticScore, similarity: result.similarity,
+      semantic: true, semanticRole: result.semanticRole || previous.semanticRole } : {
       ...result,
       terms: [...terms].filter(([term]) => direct.has(term)).map(([, word]) => word),
       score: semanticScore + result.lexical,
@@ -359,7 +378,7 @@ export function generateOutline(query, readings, semantic = [], answers = {}) {
       const ranked = rankedFor(section).filter(({ candidate, topicalFit }) =>
         candidate.anchor || namedReadings.has(candidate.readingId) || citedReadings.has(candidate.readingId) ||
         candidate.terms.length >= Math.max(1, Math.min(guidance.passages ? 3 : 2, terms.size)) ||
-        topicalFit >= 2 || candidate.similarity >= 0.65);
+        topicalFit >= 2 || candidate.grounded || candidate.similarity >= 0.65);
       const newSession = position === 0 && ranked.find(item => item.session && !assignedSessions.has(item.session));
       const forCoverage = assignedWork.size < 8 && ranked.find(item => item.assigned);
       const chosen = newSession || forCoverage || ranked[0];
@@ -368,10 +387,10 @@ export function generateOutline(query, readings, semantic = [], answers = {}) {
   }
 
   const supplemental = [0, 1, 2].flatMap(section => rankedFor(section)
-    .filter(item => !item.assigned && !item.course && (item.topicalFit >= 2 || namedReadings.has(item.candidate.readingId) ||
+    .filter(item => !item.assigned && (item.topicalFit >= 2 || item.candidate.grounded || namedReadings.has(item.candidate.readingId) ||
       (item.candidate.semantic && item.candidate.terms.length && item.candidate.score >= 4.4)))
     .slice(0, 1).map(item => ({ ...item, section, score: item.score + (section === 2 ? 0.3 : 0) })))
-    .sort((a, b) => b.score - a.score)[0];
+    .sort((a, b) => Number(Boolean(a.course)) - Number(Boolean(b.course)) || b.score - a.score)[0];
   if (supplemental) addCandidate(supplemental, supplemental.section);
 
   const keyTopics = [...terms].sort(([a], [b]) => weights.get(b) - weights.get(a)).slice(0, 6).map(([, term]) => term);

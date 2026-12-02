@@ -4,7 +4,7 @@ import '@fontsource-variable/dm-sans';
 import './style.css';
 import {
   createIcons, LayoutPanelTop, LibraryBig, Quote, Search, FileText,
-  CircleHelp, Plus, Sparkles, Check, BookOpen, Upload, Settings2, X, Image, Copy,
+  CircleHelp, Plus, Sparkles, Check, BookOpen, Upload, X, Image, Copy,
   Download, CalendarDays, LockKeyhole, Layers3, Pencil, ScanText, CheckCircle2, PanelTop,
   ChevronDown, ChevronRight, TriangleAlert, Menu, Trash2, FolderOpen,
 } from 'lucide';
@@ -12,7 +12,7 @@ import { allReadings, saveReading, removeReading, loadDraft, saveDraft } from '.
 import { citationFormats, citationHtml, citationText, missingFields } from './citations.js';
 import { escapeHtml as escape } from './html.js';
 import { readDriveList, downloadDrivePdf } from './drive.js';
-import { courseCatalogURL, loadCourseReadings, saveCourseMetadata } from './course.js';
+import { courseCatalogURL, loadCourseReadings, loadPreparedGuide, saveCourseMetadata } from './course.js';
 import { cleanQuery, candidateKey, outlineCoverage, searchHighlights } from './outline.js';
 import { rankByMeaning, addSynthesis, isMobileBrowser } from './language.js';
 import { requestWorker, withTimeout } from './workers.js';
@@ -24,7 +24,7 @@ import { needsOcr } from './reading-pages.js';
 import { referenceExport } from './reference-export.js';
 
 const icons = { LayoutPanelTop, LibraryBig, Quote, Search, FileText,
-  CircleHelp, Plus, Sparkles, Check, BookOpen, Upload, Settings2, X, Image, Copy,
+  CircleHelp, Plus, Sparkles, Check, BookOpen, Upload, X, Image, Copy,
   Download, CalendarDays, LockKeyhole, Layers3, Pencil, ScanText, CheckCircle2, PanelTop,
   ChevronDown, ChevronRight, TriangleAlert, Menu, Trash2, FolderOpen };
 const app = document.querySelector('#app');
@@ -47,8 +47,9 @@ const state = {
   view: views.some(([id]) => id === urlView) ? urlView : 'workspace',
   readings: [], prompt: initial.prompt || '', outline: initial.outline || null,
   followUp: initial.followUp || null, answerPanelOpen: true, activeQuestion: '',
-  language: initial.language === 'semantic' || (initial.language === 'synthesis' && initial.connectionModelOptIn)
-    ? initial.language : 'keywords',
+  language: initial.fullModelOptIn && initial.language === 'synthesis' ? 'synthesis'
+    : initial.fullModelOptIn && initial.language === 'semantic' ? 'semantic'
+    : ['prepared', 'semantic'].includes(initial.language) || initial.connectionModelOptIn ? 'prepared' : 'keywords',
   citationStyle: initial.citationStyle || 'Chicago 17',
   loaded: false, courseError: '', menu: false, search: '', searchInput: '', results: [], searching: false,
   working: false, refining: false, updatingAnswers: false, uploading: false,
@@ -109,7 +110,7 @@ let reportURL;
 
 function persist() {
   const ok = saveDraft({ prompt: state.prompt, outline: state.outline, followUp: state.followUp, language: state.language,
-    connectionModelOptIn: state.language === 'synthesis', citationStyle: state.citationStyle });
+    fullModelOptIn: ['semantic', 'synthesis'].includes(state.language), citationStyle: state.citationStyle });
   if (!ok) notify('Browser storage is full or unavailable. The draft is open for this session.');
 }
 
@@ -219,8 +220,8 @@ function workspace() {
         <form id="research-form">
           <div class="label-row"><label for="research-prompt">Your research prompt</label><button type="button" class="text-button" data-action="example">Use an example</button></div>
           <textarea id="research-prompt" rows="5" maxlength="5000" placeholder="What are you trying to argue, and what design decision might it change?">${escape(state.prompt)}</textarea>
+          ${matchingControls()}
           <div class="compose-controls">
-            <button type="button" class="language-button" data-action="language" title="Language settings">${svg('settings-2')} <span>${state.language === 'keywords' ? 'Basic' : 'Advanced'} matching</span></button>
             ${state.working ? button('Stop', 'x', 'stop') : '<button type="submit" class="button primary generate">' + svg('sparkles') + '<span>Generate outline</span></button>'}
           </div>
           ${!state.refining && !state.updatingAnswers ? progressMarkup('outline', 'compose-progress') : ''}
@@ -500,29 +501,26 @@ function showBrief() {
     </div>`);
 }
 
-function showLanguage() {
+function matchingControls() {
   const advanced = state.language !== 'keywords';
+  const full = ['semantic', 'synthesis'].includes(state.language);
   const connectionDownload = !isMobileBrowser() && Boolean(navigator.gpu);
-  showModal('Reading matching', 'LANGUAGE SETTINGS', `
-    <form id="language-form" class="dialog-form">
-      <p class="form-hint">Both modes include the thesis guide, course readings, passage search, and citation exports. You write the thesis and essay.</p>
-      <label class="radio-option matching-option"><input type="radio" name="matching" value="basic" ${advanced ? '' : 'checked'}><span>
-        <strong>Basic <span class="download-size">No model download</span></strong>
-        <small>Matches keywords, architecture concepts, and sources you name. A good fit when you know the vocabulary or readings you want to find.</small>
-      </span></label>
-      <label class="radio-option matching-option"><input type="radio" name="matching" value="advanced" ${advanced ? 'checked' : ''}><span>
-        <strong>Advanced <span class="download-size">About 40–60 MB</span></strong>
-        <small>Matches ideas by meaning, including passages that use different words. The first download takes about 15–20 seconds at 25 Mbps, plus time to load the model.</small>
-      </span></label>
-      ${connectionDownload || globalThis.LanguageModel ? `<section class="connection-option" id="connection-option" ${advanced ? '' : 'hidden'}>
-        <label class="checkbox"><input type="checkbox" name="connection-notes" ${state.language === 'synthesis' ? 'checked' : ''}> Add model-assisted notes on how readings connect to my ideas</label>
-        <p class="form-hint">${connectionDownload
-          ? 'Margin uses a ready browser model when available. Otherwise the desktop model downloads about 1.75 GB, which takes about 10 minutes at 25 Mbps.'
-          : 'This option uses a browser model that is already available on this device.'} The notes help you interpret sources and consider what to cite.</p>
-      </section>` : ''}
-      <p class="form-hint">The first download starts when you build an outline. Models run on your device, and the browser can reuse them on later visits.</p>
-      <div class="dialog-actions"><button class="button primary" type="submit">Save settings</button></div>
-    </form>`);
+  return `<fieldset class="matching-settings" aria-describedby="matching-explanation" ${state.working ? 'disabled' : ''}>
+    <legend>Reading matching</legend>
+    <div class="matching-switch">
+      <label class="matching-choice"><input id="matching-basic" type="radio" name="matching" value="basic" ${advanced ? '' : 'checked'}><span>Basic</span></label>
+      <label class="matching-choice"><input id="matching-advanced" type="radio" name="matching" value="advanced" ${advanced ? 'checked' : ''}><span>Advanced</span></label>
+    </div>
+    <p id="matching-explanation" class="matching-explanation"><strong>Basic</strong> uses course concepts, keywords, and sources you name. <strong>Advanced</strong> also looks for passages that express related ideas in different words, using a preprocessed index under 1 MB. Both keep your prompt and PDFs on this device.</p>
+    ${advanced ? `<div class="matching-extra">
+      <label class="checkbox"><input id="matching-full" type="checkbox" name="matching-full" ${full ? 'checked' : ''}> Use the full on-device model</label>
+      <p>Optional for unfamiliar wording and topics. The first use downloads about 40–60 MB, or 15–20 seconds at 25 Mbps, plus loading time.</p>
+      ${full && (connectionDownload || globalThis.LanguageModel) ? `<label class="checkbox"><input id="matching-notes" type="checkbox" name="matching-notes" ${state.language === 'synthesis' ? 'checked' : ''}> Add model-assisted notes on how readings connect to my ideas</label>
+      <p>${connectionDownload
+        ? 'Uses a ready browser model when available. Otherwise the desktop notes model downloads about 1.75 GB, or 10 minutes at 25 Mbps.'
+        : 'Uses a browser model that is already available on this device.'}</p>` : ''}
+    </div>` : ''}
+  </fieldset>`;
 }
 
 function field(meta, key, label, placeholder = '', options = '') {
@@ -772,10 +770,12 @@ async function buildOutline(updatingAnswers = false) {
   const messages = [];
   let worker;
   try {
+    const guide = await withTimeout(signal, 3000, 'Loading reading topics timed out.', () => loadPreparedGuide())
+      .catch(() => signal.throwIfAborted());
     worker = new Worker(new URL('./outline-worker.js', import.meta.url), { type: 'module' });
     const library = readings.map(({ id, meta, pages, course }) => ({ id, meta, pages, course }));
     let outline = await withTimeout(signal, 45000, 'Building the outline timed out.', taskSignal =>
-      requestWorker(worker, { query, readings: library, answers }, taskSignal));
+      requestWorker(worker, { query, readings: library, answers, guide }, taskSignal));
     state.outline = outline;
     if (state.followUp?.query !== query) state.followUp = { query, answers };
     state.refining = language !== 'keywords';
@@ -786,7 +786,7 @@ async function buildOutline(updatingAnswers = false) {
     }
     if (language !== 'keywords') {
       try {
-        const semantic = await rankByMeaning(query, readings, progress, signal, answers);
+        const semantic = await rankByMeaning(query, readings, progress, signal, answers, language === 'prepared');
         if (semantic.length) {
           progress('Updating the outline…', 'Adding related passages to each section.');
           outline = await withTimeout(signal, 45000, 'Updating the outline timed out.', taskSignal =>
@@ -797,7 +797,7 @@ async function buildOutline(updatingAnswers = false) {
         }
       } catch {
         if (signal.aborted) return;
-        messages.push('The outline uses keyword and concept matching. Semantic matching was unavailable.');
+        messages.push('Advanced matching was unavailable. Your outline uses Basic matching.');
       }
     }
     worker.terminate();
@@ -1066,21 +1066,20 @@ dialog.addEventListener('close', () => {
   }
 });
 
-dialog.addEventListener('change', event => {
-  if (event.target.name !== 'matching') return;
-  const option = dialog.querySelector('#connection-option');
-  if (option) option.hidden = event.target.value !== 'advanced';
+app.addEventListener('change', event => {
+  const { name, value, checked, form } = event.target;
+  if (form?.id !== 'research-form') return;
+  if (name === 'matching') state.language = value === 'basic' ? 'keywords' : 'prepared';
+  else if (name === 'matching-full') state.language = checked ? 'semantic' : 'prepared';
+  else if (name === 'matching-notes') state.language = checked ? 'synthesis' : 'semantic';
+  else return;
+  persist();
+  render();
 });
 
 dialog.addEventListener('submit', async event => {
   event.preventDefault();
   const data = new FormData(event.target);
-  if (event.target.id === 'language-form') {
-    state.language = data.get('matching') === 'advanced' ? data.has('connection-notes') ? 'synthesis' : 'semantic' : 'keywords';
-    persist();
-    dialog.close();
-    render();
-  }
   if (event.target.id === 'metadata-form') {
     const reading = getReading(event.target.dataset.id);
     if (!reading) return;
@@ -1133,7 +1132,6 @@ document.addEventListener('click', async event => {
       render();
       document.querySelector('#research-prompt')?.focus();
       break;
-    case 'language': showLanguage(); break;
     case 'question': selectQuestion(trigger); break;
     case 'thesis-guide': {
       const guide = document.getElementById('outline-questions');

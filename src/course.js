@@ -3,9 +3,19 @@ import { courseEdition } from './source-editions.js';
 
 const catalog = document.querySelector('meta[name="margin-course-library"]');
 export const courseCatalogURL = catalog?.content;
-export const courseIndexURL = courseCatalogURL
-  ? new URL('semantic-index.json', new URL(courseCatalogURL, document.baseURI)).href
-  : undefined;
+const courseAssetURL = name => courseCatalogURL
+  ? new URL(name, new URL(courseCatalogURL, document.baseURI)).href : undefined;
+export const courseIndexURL = courseAssetURL('semantic-index.json');
+export const advancedIndexURL = courseAssetURL('advanced-index.json');
+
+let guideRequest;
+export function loadPreparedGuide() {
+  if (!courseCatalogURL) return undefined;
+  guideRequest ??= fetchCourseAsset(courseAssetURL('research-guide.json')).catch(() => {
+    guideRequest = undefined;
+  });
+  return guideRequest;
+}
 
 const metadataKey = 'margin-course-citations-v1';
 if (location.hash.startsWith('#course-key=')) {

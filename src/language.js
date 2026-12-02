@@ -1,50 +1,61 @@
 import { candidateKey, retrievalPool, passageText, interpretPrompt, outlineCoverage } from './outline.js';
-import { courseIndexURL } from './course.js';
+import { advancedIndexURL, courseIndexURL } from './course.js';
 import { remainingDownload } from './model-downloads.js';
 import { requestWorker, withTimeout } from './workers.js';
 
-let searchWorker;
+const matchingWorkers = new Map();
 let writingWorker;
 
 export function isMobileBrowser() {
   return navigator.userAgentData?.mobile || /\b(Android|iPhone|iPad|iPod)\b/i.test(navigator.userAgent);
 }
 
-export async function rankByMeaning(query, readings, progress, signal, answers) {
-  progress('Opening semantic matching…', 'Loading the model and course index.');
+function materializeMatches(matches, readings, plan) {
+  const library = new Map(readings.map(reading => [reading.id, reading]));
+  return matches.flatMap(({ readingId, page, start, end, similarities }) => {
+    const sourcePage = library.get(readingId)?.pages[page - 1];
+    if (!sourcePage || end >= sourcePage.lines.length || start < 0 || start > end) return [];
+    const best = Math.max(...similarities);
+    return [{ readingId, page, start, end, text: passageText(sourcePage, start, end), similarities, lexical: 0,
+      similarity: similarities[0] * 0.46 + best * 0.54, semanticRole: plan.searchRoles[similarities.indexOf(best)] }];
+  });
+}
+
+export async function rankByMeaning(query, readings, progress, signal, answers, lightweight) {
+  const indexURL = lightweight ? advancedIndexURL : courseIndexURL;
+  progress('Opening Advanced matching…', lightweight ? 'Loading the preprocessed course index.' : 'Loading the full model and course index.');
   const plan = interpretPrompt(query, answers);
-  const passages = retrievalPool(plan.evidencePrompt, readings.filter(reading => !reading.course || !courseIndexURL)).map(passage => ({
+  const passages = retrievalPool(plan.evidencePrompt, readings.filter(reading => !reading.course || !indexURL)).map(passage => ({
     ...passage,
     key: candidateKey(passage) + ':' + passage.text.length,
   }));
-  if (!passages.length && !courseIndexURL) return [];
-  const request = { queries: plan.searches, passages: passages.map(({ key, text }) => ({ key, text })), indexURL: courseIndexURL };
+  if (!indexURL && (lightweight || !passages.length)) return [];
+  const request = { queries: plan.searches, passages: passages.map(({ key, text }) => ({ key, text })), indexURL };
   let result;
   try {
-    searchWorker ??= new Worker(new URL('./language-worker.js', import.meta.url), { type: 'module' });
+    if (!matchingWorkers.has(lightweight)) {
+      const worker = lightweight
+        ? new Worker(new URL('./prepared-worker.js', import.meta.url), { type: 'module' })
+        : new Worker(new URL('./language-worker.js', import.meta.url), { type: 'module' });
+      matchingWorkers.set(lightweight, worker);
+    }
     const started = performance.now();
-    result = await withTimeout(signal, 180000, 'Semantic matching timed out.', taskSignal =>
-      requestWorker(searchWorker, request, taskSignal, ({ progress: label, isDownload, ...counts }) =>
+    result = await withTimeout(signal, lightweight ? 25000 : 180000, 'Advanced matching timed out.', taskSignal =>
+      requestWorker(matchingWorkers.get(lightweight), request, taskSignal, ({ progress: label, isDownload, ...counts }) =>
         progress(label, isDownload ? remainingDownload(counts.completed / counts.total, (performance.now() - started) / 1000) : '', counts)));
   } catch (error) {
-    searchWorker?.terminate();
-    searchWorker = undefined;
+    matchingWorkers.get(lightweight)?.terminate();
+    matchingWorkers.delete(lightweight);
     throw error;
   }
   const scores = new Map(result.scores);
-  const library = new Map(readings.map(reading => [reading.id, reading]));
-  const uploadedMatches = passages.map(passage => ({ ...passage, similarities: scores.get(passage.key) }));
-  const courseMatches = result.courseScores.flatMap(({ readingId, page, start, end, similarities }) => {
-    const sourcePage = library.get(readingId)?.pages[page - 1];
-    if (!sourcePage || end >= sourcePage.lines.length) return [];
-    return [{ readingId, page, start, end, text: passageText(sourcePage, start, end), similarities, lexical: 0 }];
-  });
-  const candidates = [...uploadedMatches, ...courseMatches].map(item => {
+  const uploadedMatches = passages.map(passage => ({ ...passage, similarities: scores.get(passage.key) })).map(item => {
     const best = Math.max(...item.similarities);
     const semanticRole = plan.searchRoles[item.similarities.indexOf(best)];
     return { ...item, similarity: item.similarities[0] * 0.46 + best * 0.54,
       semanticRole };
   });
+  const candidates = [...uploadedMatches, ...materializeMatches(result.courseScores, readings, plan)];
   const sorted = candidates.toSorted((a, b) => b.similarity - a.similarity);
   const cutoff = Math.max(0.54, (sorted[0]?.similarity || 0) - 0.12);
   const relevant = new Set(sorted.filter(item => item.similarity >= cutoff).slice(0, 60));

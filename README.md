@@ -9,7 +9,9 @@ Margin is an ARCH 602 research guide that helps students define their own thesis
 
 The outline export produces a standalone HTML report with highlighted source screenshots, writing moves, Chicago notes, and a bibliography. Open it and choose **Print / Save PDF** for a printable copy. The export dialog also offers Markdown.
 
-Basic matches keywords, architectural concepts, and named sources. Advanced matching adds an optional model download of about 40–60 MB including its runtime. On compatible desktop browsers, optional source-connection notes can use a model of about 1.75 GB or a ready browser model. Drafts, added PDFs, and model inputs stay in the browser.
+Basic combines keyword and named-source matching with a guide to 32 course topics linked to exact passages. Advanced also compares the prompt, follow-up answers, and uploaded passages with a compact semantic index built from the course readings. It loads less than 1 MB from the site. Both modes run on GitHub Pages with drafts and uploaded PDFs kept in the browser.
+
+Advanced has an optional full on-device model of about 40–60 MB for a broader vocabulary. On compatible desktop browsers, optional source-connection notes can use a model of about 1.75 GB or a ready browser model.
 
 ## Development
 
@@ -17,4 +19,10 @@ Run `npm ci --ignore-scripts` and `npm run dev`. Run `npm run build` for the sta
 
 GitHub Pages serves the compiled app from `main/docs`. Run `npm run build:pages` and commit the refreshed `docs/` directory when publishing an update there.
 
-The public GitHub Pages app serves the prebuilt course catalog and semantic index from `public/course/`. When updating course readings, regenerate both indexes from the same source editions before rebuilding Pages.
+The public GitHub Pages app serves the prebuilt course catalog and indexes from `public/course/`. Keep the catalog and semantic passage coordinates aligned with the source editions. After updating them, rebuild the topic guide and compact index with Python (NumPy and scikit-learn) and Node.
+
+```sh
+node scripts/embed-course-topics.mjs > /tmp/margin-topic-vectors.json
+python scripts/prepare-research-index.py /tmp/margin-topic-vectors.json
+npm run build:pages
+```
