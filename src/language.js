@@ -1,8 +1,13 @@
 import { candidateKey, retrievalPool, passageText, interpretPrompt, outlineCoverage } from './outline.js';
 import { courseIndexAccess } from './course.js';
+import { requestWorker, withTimeout } from './workers.js';
 
 let searchWorker;
-let localEngine;
+let writingWorker;
+
+function isMobileBrowser() {
+  return navigator.userAgentData?.mobile || /\b(Android|iPhone|iPad|iPod)\b/i.test(navigator.userAgent);
+}
 
 export async function rankByMeaning(query, readings, progress, signal) {
   const plan = interpretPrompt(query);
@@ -12,35 +17,23 @@ export async function rankByMeaning(query, readings, progress, signal) {
     key: candidateKey(passage) + ':' + passage.text.length,
   }));
   if (!passages.length && !courseIndexURL) return [];
-  const { scores, courseScores } = await new Promise((resolve, reject) => {
-    const worker = searchWorker ??= new Worker(new URL('./language-worker.js', import.meta.url), { type: 'module' });
-    const abort = () => {
-      worker.terminate();
-      searchWorker = undefined;
-      finish(reject, new DOMException('Semantic search stopped', 'AbortError'));
-    };
-    const timeout = setTimeout(abort, 120000);
-    function finish(callback, value) {
-      clearTimeout(timeout);
-      worker.onmessage = null;
-      worker.onerror = null;
-      signal?.removeEventListener('abort', abort);
-      callback(value);
-    }
-    if (signal?.aborted) return abort();
-    signal?.addEventListener('abort', abort, { once: true });
-    worker.onmessage = ({ data }) => {
-      if (data.progress) progress('Comparing passages ' + data.progress + ' of ' + data.total + '…');
-      if (data.error) finish(reject, new Error(data.error));
-      if (data.scores) finish(resolve, { scores: new Map(data.scores), courseScores: data.courseScores });
-    };
-    worker.onerror = event => finish(reject, new Error(event.message || 'The semantic model was unavailable.'));
-    progress('Comparing the different parts of your prompt with the readings…');
-    worker.postMessage({ queries: plan.searches, passages: passages.map(({ key, text }) => ({ key, text })), indexURL: courseIndexURL, courseKey });
-  });
+  progress('Comparing the different parts of your prompt with the readings…');
+  const request = { queries: plan.searches, passages: passages.map(({ key, text }) => ({ key, text })), indexURL: courseIndexURL, courseKey };
+  let result;
+  try {
+    searchWorker ??= new Worker(new URL('./language-worker.js', import.meta.url), { type: 'module' });
+    result = await withTimeout(signal, isMobileBrowser() ? 45000 : 120000, 'Semantic matching timed out.', taskSignal =>
+      requestWorker(searchWorker, request, taskSignal, ({ progress: compared, total }) =>
+        progress('Comparing passages ' + compared + ' of ' + total + '…')));
+  } catch (error) {
+    searchWorker?.terminate();
+    searchWorker = undefined;
+    throw error;
+  }
+  const scores = new Map(result.scores);
   const library = new Map(readings.map(reading => [reading.id, reading]));
   const uploadedMatches = passages.map(passage => ({ ...passage, similarities: scores.get(passage.key) }));
-  const courseMatches = courseScores.flatMap(({ readingId, page, start, end, similarities }) => {
+  const courseMatches = result.courseScores.flatMap(({ readingId, page, start, end, similarities }) => {
     const sourcePage = library.get(readingId)?.pages[page - 1];
     if (!sourcePage || end >= sourcePage.lines.length) return [];
     return [{ readingId, page, start, end, text: passageText(sourcePage, start, end), similarities, lexical: 0 }];
@@ -115,50 +108,63 @@ function parseSynthesis(raw, outline) {
   return { thesis: clean(result.thesis).slice(0, 700), moves: result.moves.map(move => clean(move).slice(0, 520)), uses };
 }
 
+async function promptWithBrowserModel(input, progress, signal, mobile) {
+  const model = globalThis.LanguageModel;
+  const options = { expectedInputs: [{ type: 'text', languages: ['en'] }], expectedOutputs: [{ type: 'text', languages: ['en'] }] };
+  const available = await model.availability(options);
+  signal.throwIfAborted();
+  if (available === 'unavailable' || (mobile && available !== 'available')) return null;
+  const session = await model.create({
+    ...options, signal,
+    monitor(monitor) {
+      monitor.addEventListener('downloadprogress', event => {
+        if (!signal.aborted) progress('Downloading the browser writing model · ' + Math.round(event.loaded * 100) + '%');
+      });
+    },
+    initialPrompts: [{ role: 'system', content: instructions }],
+  });
+  let destroyed = false;
+  const destroy = () => {
+    if (destroyed) return;
+    destroyed = true;
+    session.destroy();
+  };
+  signal.addEventListener('abort', destroy, { once: true });
+  try {
+    signal.throwIfAborted();
+    progress('Synthesizing the evidence…');
+    return await session.prompt(input, { signal });
+  } finally {
+    signal.removeEventListener('abort', destroy);
+    destroy();
+  }
+}
+
 export async function addSynthesis(outline, readings, progress, signal) {
+  signal?.throwIfAborted();
+  const mobile = isMobileBrowser();
   const input = JSON.stringify(contextFor(outline, readings));
-  progress('Preparing the on-device writing model…');
   if (globalThis.LanguageModel) {
+    progress('Checking the on-device writing model…');
     try {
-      const options = { expectedInputs: [{ type: 'text', languages: ['en'] }], expectedOutputs: [{ type: 'text', languages: ['en'] }] };
-      const available = await globalThis.LanguageModel.availability(options);
-      if (available !== 'unavailable') {
-        const session = await globalThis.LanguageModel.create({
-          ...options, signal,
-          monitor(monitor) {
-            monitor.addEventListener('downloadprogress', event => progress('Downloading the browser writing model · ' + Math.round(event.loaded * 100) + '%'));
-          },
-          initialPrompts: [{ role: 'system', content: instructions }],
-        });
-        try {
-          progress('Synthesizing the evidence…');
-          return parseSynthesis(await session.prompt(input, { signal }), outline);
-        } finally {
-          session.destroy();
-        }
-      }
-    } catch (error) {
-      if (signal?.aborted) throw error;
+      const raw = await withTimeout(signal, mobile ? 25000 : 90000, 'The browser writing model timed out.', taskSignal =>
+        promptWithBrowserModel(input, progress, taskSignal, mobile));
+      if (raw !== null) return parseSynthesis(raw, outline);
+    } catch {
+      signal?.throwIfAborted();
     }
   }
+  if (mobile) return null;
   if (!navigator.gpu) throw new Error('The writing model requires a supported browser with WebGPU.');
-  const { CreateMLCEngine } = await import('@mlc-ai/web-llm');
-  const abort = () => localEngine?.interruptGenerate();
-  signal?.addEventListener('abort', abort, { once: true });
+  progress('Preparing the on-device writing model…');
   try {
-    localEngine ??= await CreateMLCEngine('Qwen2.5-3B-Instruct-q4f16_1-MLC', {
-      initProgressCallback: report => progress(report.text),
-    });
-    if (signal?.aborted) throw new DOMException('Synthesis stopped', 'AbortError');
-    progress('Synthesizing the evidence…');
-    const response = await localEngine.chat.completions.create({
-      messages: [{ role: 'system', content: instructions }, { role: 'user', content: input }],
-      temperature: 0.3,
-      max_tokens: 1050,
-      response_format: { type: 'json_object' },
-    });
-    return parseSynthesis(response.choices[0]?.message.content || '', outline);
-  } finally {
-    signal?.removeEventListener('abort', abort);
+    writingWorker ??= new Worker(new URL('./writing-worker.js', import.meta.url), { type: 'module' });
+    const raw = await withTimeout(signal, 180000, 'The Qwen writing model timed out.', taskSignal =>
+      requestWorker(writingWorker, { instructions, input }, taskSignal, data => progress(data.progress)));
+    return parseSynthesis(raw, outline);
+  } catch (error) {
+    writingWorker?.terminate();
+    writingWorker = undefined;
+    throw error;
   }
 }

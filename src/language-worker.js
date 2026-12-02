@@ -56,7 +56,7 @@ self.onmessage = async ({ data: { queries, passages, indexURL, courseKey } }) =>
       courseScores.toSorted((a, b) => b.similarities[index] - a.similarities[index])
         .slice(0, 22).forEach(item => bestCourse.add(item));
     }
-    self.postMessage({ scores, courseScores: [...bestCourse] });
+    self.postMessage({ result: { scores, courseScores: [...bestCourse] } });
   } catch (error) {
     model = undefined;
     self.postMessage({ error: error.message });

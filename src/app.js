@@ -13,7 +13,9 @@ import { citationFormats, citationHtml, citationText, missingFields } from './ci
 import { escapeHtml as escape } from './html.js';
 import { readDriveList, downloadDrivePdf } from './drive.js';
 import { courseCatalogURL, loadCourseReadings, saveCourseMetadata, CourseUnlockError } from './course.js';
-import { generateOutline, cleanQuery, candidateKey, outlineCoverage, searchPassages, searchHighlights } from './outline.js';
+import { cleanQuery, candidateKey, outlineCoverage, searchPassages, searchHighlights } from './outline.js';
+import { rankByMeaning, addSynthesis } from './language.js';
+import { requestWorker, withTimeout } from './workers.js';
 
 const icons = { LayoutPanelTop, LibraryBig, Quote, Search, FileText,
   CircleHelp, Plus, Sparkles, Check, BookOpen, Upload, Settings2, X, Image, Copy,
@@ -34,7 +36,7 @@ const state = {
   view: views.some(([id]) => id === urlView) ? urlView : 'workspace',
   readings: [], prompt: initial.prompt || '', outline: initial.outline || null,
   language: initial.language || 'synthesis', citationStyle: initial.citationStyle || 'Chicago 17',
-  loaded: false, courseLocked: false, courseError: '', menu: false, search: '', results: [], busy: '', working: false, uploading: false,
+  loaded: false, courseLocked: false, courseError: '', menu: false, search: '', results: [], busy: '', working: false, refining: false, uploading: false,
 };
 const example = 'How should architects balance the reuse of existing buildings with the need for new public access? I want to test whether keeping a building’s existing structure can guide the design of a civic library.';
 const svg = name => '<i data-lucide="' + name + '" aria-hidden="true"></i>';
@@ -172,6 +174,8 @@ function workspace() {
       <header class="section-heading"><div><h2 id="outline-title">Essay outline</h2><p>Build from theory to a concrete design decision.</p></div>
         ${state.outline ? button('Export outline', 'download', 'export') : ''}
       </header>
+      ${state.refining ? '<div class="refinement-controls"><p id="refinement-status" class="inline-status">' + escape(state.busy) + '</p>' +
+        button('Stop refining', 'x', 'stop') + '</div>' : ''}
       ${state.outline ? outlineMarkup() : empty('file-text', 'Your outline will appear here', courseCatalogURL ? 'Enter a research prompt to build a plan with evidence from the course readings.' : 'Add course readings and a research prompt to generate a section-by-section plan with linked evidence.')}
     </section>`;
 }
@@ -341,7 +345,7 @@ function showBrief() {
 function showLanguage() {
   showModal('Language settings', 'OUTLINE BUILDER', `
     <form id="language-form" class="dialog-form">
-      <label class="radio-option"><input type="radio" name="language" value="synthesis" ${state.language === 'synthesis' ? 'checked' : ''}><span><strong>Semantic matching and synthesis</strong><small>Find related ideas and draft a working thesis with the browser’s writing model, or Qwen 2.5 on WebGPU. The first model download can be large. If unavailable, your outline still uses retrieved evidence.</small></span></label>
+      <label class="radio-option"><input type="radio" name="language" value="synthesis" ${state.language === 'synthesis' ? 'checked' : ''}><span><strong>Semantic matching and synthesis</strong><small>Find related ideas and draft a working thesis with the browser’s writing model when available. On desktop, Qwen 2.5 on WebGPU is also available and can require a large first download.</small></span></label>
       <label class="radio-option"><input type="radio" name="language" value="semantic" ${state.language === 'semantic' ? 'checked' : ''}><span><strong>Semantic matching</strong><small>Find related passages by meaning with a downloadable language model, then organize them around the assignment.</small></span></label>
       <label class="radio-option"><input type="radio" name="language" value="keywords" ${state.language === 'keywords' ? 'checked' : ''}><span><strong>Keyword matching</strong><small>Use matching words and architecture concepts without downloading a model.</small></span></label>
       <p class="form-hint">The models run on your device. Your prompt and readings stay in this browser.</p>
@@ -454,7 +458,7 @@ async function showEvidence(item, { full = false, highlighted = true, query = ''
 
 function status(value) {
   state.busy = value;
-  for (const id of ['generation-status', 'upload-status']) {
+  for (const id of ['generation-status', 'refinement-status', 'upload-status']) {
     const element = document.getElementById(id);
     if (element) {
       element.hidden = !value;
@@ -559,47 +563,59 @@ async function buildOutline() {
   render();
   status('Preparing your outline…');
   const messages = [];
+  let worker;
   try {
-    const firstOutline = generateOutline(query, readings);
-    state.outline = firstOutline;
+    worker = new Worker(new URL('./outline-worker.js', import.meta.url), { type: 'module' });
+    const library = readings.map(({ id, meta, pages, course }) => ({ id, meta, pages, course }));
+    let outline = await withTimeout(signal, 45000, 'Building the outline timed out.', taskSignal =>
+      requestWorker(worker, { query, readings: library }, taskSignal));
+    state.outline = outline;
+    state.refining = language !== 'keywords';
     persist();
-    if (state.view === 'workspace') render();
-    let semantic = [];
-    let languageTools;
+    if (state.view === 'workspace') {
+      render();
+      document.querySelector('#outline-area')?.scrollIntoView({ behavior: 'instant', block: 'start' });
+    }
     if (language !== 'keywords') {
       try {
-        languageTools = await import('./language.js');
-        semantic = await languageTools.rankByMeaning(query, readings, status, signal);
-      } catch (error) {
+        const semantic = await rankByMeaning(query, readings, status, signal);
+        if (semantic.length) {
+          status('Updating the outline with related passages…');
+          outline = await withTimeout(signal, 45000, 'Updating the outline timed out.', taskSignal =>
+            requestWorker(worker, { query, semantic }, taskSignal));
+          state.outline = outline;
+          persist();
+          if (state.view === 'workspace') render();
+        }
+      } catch {
         if (signal.aborted) return;
-        messages.push('Semantic matching was unavailable. Used keyword and concept matching.');
+        messages.push('The outline uses keyword and concept matching. Semantic matching was unavailable.');
       }
     }
-    const outline = semantic.length ? generateOutline(query, readings, semantic) : firstOutline;
-    state.outline = outline;
-    persist();
-    if (state.view === 'workspace') render();
-    if (language === 'synthesis' && languageTools && outline.sections.some(section => section.evidence.length)) {
+    worker.terminate();
+    worker = undefined;
+    if (language === 'synthesis' && outline.sections.some(section => section.evidence.length)) {
       try {
-        outline.synthesis = await languageTools?.addSynthesis(outline, readings, status, signal);
-      } catch (error) {
+        const synthesis = await addSynthesis(outline, readings, status, signal);
+        if (synthesis && !signal.aborted) {
+          state.outline = { ...outline, synthesis };
+          persist();
+        }
+      } catch {
         if (signal.aborted) return;
-        messages.push('The on-device writing model was unavailable. The outline includes source evidence and writing prompts.');
+        messages.push('The outline includes source evidence and writing prompts. The on-device writing model was unavailable.');
       }
     }
-    if (signal.aborted) return;
-    state.outline = outline;
-    persist();
-    if (messages.length) notify(messages.join(' '));
+    if (!signal.aborted && messages.length) notify(messages.join(' '));
   } catch (error) {
     if (!signal.aborted) notify('Could not generate the outline: ' + (error.message || 'unexpected error'));
   } finally {
+    worker?.terminate();
+    outlineController = undefined;
     state.working = false;
+    state.refining = false;
     status('');
     render();
-    if (!signal.aborted && state.view === 'workspace' && state.outline?.query === query) {
-      document.querySelector('#outline-area')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
   }
 }
 

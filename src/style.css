@@ -115,6 +115,8 @@ textarea::placeholder, input::placeholder { color: #77796e; }
 .outline-area { margin-top: 28px; scroll-margin-top: 20px; }
 .section-heading { display: flex; justify-content: space-between; align-items: center; gap: 13px; margin-bottom: 13px; }
 .section-heading h2 { font-size: 1.22rem; }
+.refinement-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin-bottom: 13px; }
+.refinement-controls .inline-status { margin: 0; }
 .empty { background: #f9f9f5; border: 1px dashed #d6d8cc; border-radius: 12px; display: flex; align-items: center; flex-direction: column; justify-content: center; text-align: center; min-height: 158px; padding: 21px; gap: 7px; }
 .empty-icon { margin-bottom: 3px; }
 .empty h3 { font-size: .99rem; font-weight: 740; }
