@@ -47,23 +47,15 @@ const representationPassages = [
   },
 ];
 
-export const thesisDraftQuestion = {
-  id: 'draft', label: 'Thesis draft',
-  question: 'Write the one or two sentences you want your essay to defend.',
-};
-
-export const sourceNotesQuestion = {
-  id: 'sources', label: 'Readings and citations',
-  question: 'Which ideas from the course readings or your own sources have you already gathered? Add your citations or notes and explain how they relate to your claim.',
-};
-
 const generalQuestions = [
-  { id: 'position', section: 1, label: 'Your position', question: 'What is the strongest claim you already want to make, and what would someone who disagreed with it say?' },
-  sourceNotesQuestion,
-  { id: 'criteria', section: 2, label: 'Your criteria', question: 'What two things would you look for to decide whether a design puts your position into practice?' },
-  { id: 'application', section: 3, label: 'Your design decision', question: 'Which project or situation will you use, and what specific design options do you want to compare?' },
-  { id: 'reflection', section: 4, label: 'Your revision test', question: 'What observation would make you revise your preferred option or your argument?' },
-  thesisDraftQuestion,
+  { id: 'position', section: 1, label: 'Claim', thesisPart: true, question: 'What judgment about architecture do you want to defend?' },
+  { id: 'reason', label: 'Reason', thesisPart: true, question: 'Why should a reader agree with that judgment?' },
+  { id: 'scope', label: 'Scope', thesisPart: true, question: 'Where, for whom, or under what conditions does your claim hold?' },
+  { id: 'application', section: 3, label: 'Design implication', thesisPart: true, question: 'What specific design decision would change if an architect accepted your claim?' },
+  { id: 'draft', label: 'Put it together', question: 'Write your thesis in one or two sentences.' },
+  { id: 'sources', label: 'Readings and citations', question: 'Which ideas from the course readings or your own sources have you gathered? Add the source and explain how it relates to your claim.' },
+  { id: 'criteria', section: 2, label: 'Design criteria', question: 'What two things would you look for to decide whether a design puts your position into practice?' },
+  { id: 'reflection', section: 4, label: 'Revision test', question: 'What observation would make you revise your preferred option or your argument?' },
 ];
 
 export function argumentGuidance(focus) {
@@ -80,10 +72,10 @@ export function argumentGuidance(focus) {
       questions: generalQuestions.map(question => ({
         ...question,
         question: ({
-          position: 'What does ' + (grid ? 'the nine-square grid' : 'an orthographic drawing') + ' help an architect recognize, and when does the convention start to decide whose knowledge counts?' +
-            (mural ? ' Where does your muralist example fit?' : ''),
+          position: 'What would you argue that ' + (grid ? 'the nine-square grid' : 'an orthographic drawing') +
+            (mural ? ' makes visible or leaves out about the muralist’s work?' : ' makes visible or leaves out?'),
           criteria: 'In your own examples, what would a drawing reveal? What would you need to hear, experience, or learn from someone who uses the place?',
-          application: 'Which place from your experience would you use to test the argument, and what two versions of one design decision would you compare?',
+          application: 'If someone accepted your argument about what a drawing can show, what design decision would they make differently?',
           reflection: 'What would have to happen when people use the place to make you revise that decision or the argument behind it?',
         })[question.id] || question.question,
       })),

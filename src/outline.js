@@ -65,7 +65,7 @@ export function interpretPrompt(query, answers = {}) {
   const guidance = argumentGuidance(focus);
   const responses = guidance.questions.flatMap(({ id }) => {
     const text = answers[id]?.trim().slice(0, 1800);
-    const role = id === 'reflection' ? 'tension' : ['draft', 'sources'].includes(id) ? 'position' : id;
+    const role = { reflection: 'tension', draft: 'position', sources: 'position', reason: 'position', scope: 'application' }[id] || id;
     return text ? [{ id, text, role, answer: true }] : [];
   });
   const evidencePrompt = [focus, ...responses.map(({ text }) => text)].join('\n\n');
@@ -81,7 +81,7 @@ export function interpretPrompt(query, answers = {}) {
     ...responses,
     ...['position', 'tension', 'criteria', 'application'].map(role => classified.find(facet => facet.role === role)).filter(Boolean),
     ...classified,
-  ])].slice(0, 8);
+  ])].slice(0, 10);
   const searches = new Map([[focus.slice(0, 720), facets.find(facet => facet.text === focus)?.role]]);
   const preferred = ['draft', 'sources'];
   const orderedResponses = [

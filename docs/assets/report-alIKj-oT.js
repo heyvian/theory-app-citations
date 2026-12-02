@@ -1,4 +1,4 @@
-import{c as e,l as t,n,o as r,s as i}from"./index-8jGaWSZa.js";import{pageLocator as a,passageBounds as o,renderEvidence as s}from"./pdf-Bq-ZLXwS.js";var c=`:root {
+import{c as e,l as t,n,o as r,s as i}from"./index-DMH3sOmB.js";import{pageLocator as a,passageBounds as o,renderEvidence as s}from"./pdf-d7_Ha6Y1.js";var c=`:root {
   --paper: #fff;
   --background: #f6f6f1;
   --ink: #242620;

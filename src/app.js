@@ -18,7 +18,8 @@ import { rankByMeaning, addSynthesis, isMobileBrowser } from './language.js';
 import { requestWorker, withTimeout } from './workers.js';
 import { identifyEdition } from './source-editions.js';
 import { progressMarkup, setProgress } from './progress.js';
-import { sourceNotesQuestion, thesisDraftQuestion } from './argument.js';
+import { argumentGuidance } from './argument.js';
+import { thesisFeedback, thesisSteps } from './thesis.js';
 import { courseSessionLabel, courseSessions } from './sessions.js';
 import { needsOcr } from './reading-pages.js';
 import { referenceExport } from './reference-export.js';
@@ -31,10 +32,17 @@ const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
 const notices = document.querySelector('#notices');
 const initial = loadDraft();
-const savedQuestions = initial.outline?.questions;
-if (savedQuestions?.length) {
-  if (!savedQuestions.some(({ id }) => id === sourceNotesQuestion.id)) savedQuestions.splice(1, 0, sourceNotesQuestion);
-  if (!savedQuestions.some(({ id }) => id === thesisDraftQuestion.id)) savedQuestions.push(thesisDraftQuestion);
+const savedOutline = initial.outline;
+if (savedOutline?.query) {
+  savedOutline.questions = argumentGuidance(savedOutline.query).questions;
+  if (!initial.followUp || initial.followUp.query === savedOutline.query) {
+    const answers = Object.fromEntries(savedOutline.questions.flatMap(({ id, section }) => {
+      const text = id === 'draft' ? savedOutline.thesisDraft : id === 'sources' ? savedOutline.sourceNotes
+        : savedOutline.sections?.[section]?.answer?.text;
+      return text ? [[id, text]] : [];
+    }));
+    initial.followUp = { ...initial.followUp, query: savedOutline.query, answers: { ...answers, ...initial.followUp?.answers } };
+  }
 }
 const urlView = location.hash.slice(1);
 const views = [
@@ -46,7 +54,7 @@ const views = [
 const state = {
   view: views.some(([id]) => id === urlView) ? urlView : 'workspace',
   readings: [], prompt: initial.prompt || '', outline: initial.outline || null,
-  followUp: initial.followUp || null, answerPanelOpen: true, activeQuestion: '',
+  followUp: initial.followUp || null, answerPanelOpen: true,
   language: initial.fullModelOptIn && initial.language === 'synthesis' ? 'synthesis'
     : initial.fullModelOptIn && initial.language === 'semantic' ? 'semantic'
     : ['prepared', 'semantic'].includes(initial.language) || initial.connectionModelOptIn ? 'prepared' : 'keywords',
@@ -55,43 +63,6 @@ const state = {
   working: false, refining: false, updatingAnswers: false, uploading: false,
 };
 const example = 'How should architects balance the reuse of existing buildings with the need for new public access? I want to test whether keeping a building’s existing structure can guide the design of a civic library.';
-const thesisSteps = {
-  position: {
-    title: 'Make a claim',
-    guidance: 'State a judgment a reasonable reader could disagree with. Make clear what you think should change or what should guide the design.',
-    checks: ['Circle the verb that makes your claim. If it only names a topic, write the decision or judgment you would defend.'],
-  },
-  sources: {
-    title: 'Bring in your sources',
-    guidance: 'Record the author, title, and page or section for readings you want to use. For each source, name the idea you took from it and whether it supports, complicates, or challenges your position.',
-    checks: ['Check that you can find each passage again. Add PDFs for outside readings to the Reading library to let Margin match their passages.'],
-  },
-  criteria: {
-    title: 'Give a reason',
-    guidance: 'Explain why the claim matters and what evidence would support it. Identify a reading, observation, or comparison that helps you make that case.',
-    checks: ['Underline your reason. Name a reading or observation that could support it, then explain the connection in your own words.'],
-  },
-  application: {
-    title: 'Set the scope',
-    guidance: 'Name the project, conditions, or people your claim applies to. One specific design decision gives the reader a way to see what follows from your argument.',
-    checks: ['Check where and for whom your claim holds. Narrow it to the project or conditions your evidence can address.'],
-  },
-  reflection: {
-    title: 'Test and qualify the claim',
-    guidance: 'Name an observation or counterexample that could change your mind. Use it to decide whether to narrow the claim, change your reason, or reconsider the design decision.',
-    checks: ['Describe what you would observe and why it matters to your claim. A specific result gives you something to test and revise.'],
-  },
-  draft: {
-    title: 'Write and revise your thesis',
-    guidance: 'Put your claim and reason in one or two sentences. Name the conditions where the claim holds. Then read your draft aloud and check that every phrase helps the reader understand the argument.',
-    checks: [
-      'Point to the words that state a position someone could dispute.',
-      'Find the reason you give and identify the evidence you can bring to it.',
-      'Check that the scope fits the essay and your chosen design decision.',
-      'Use your revision test to decide whether the wording needs a qualification.',
-    ],
-  },
-};
 const svg = name => '<i data-lucide="' + name + '" aria-hidden="true"></i>';
 const getPdf = () => import('./pdf.js');
 const getReading = id => state.readings.find(reading => reading.id === id);
@@ -262,7 +233,7 @@ function outlineMarkup() {
     <div class="outline-focus panel">
       <div class="section-icon olive">${svg('sparkles')}</div>
       <div class="outline-focus-text"><h3>${thesis ? 'Your thesis' : 'Research focus'}</h3><p>${escape(thesis || outline.query)}</p></div>
-      ${outline.questions?.length ? button('Thesis guide', 'book-open', 'thesis-guide', 'light', 'aria-controls="outline-questions"') : ''}
+      ${outline.questions?.length ? button('Thesis builder', 'book-open', 'thesis-guide', 'light', 'aria-controls="outline-questions"') : ''}
     </div>
     ${changed ? '<p class="callout">' + svg('triangle-alert') + ' Your library has changed. Generate the outline again to include new or removed readings.</p>' : ''}
     ${state.loaded && (coverage.assigned < 8 || coverage.sessions.length !== 3) ? `<div class="callout coverage-help">${svg('triangle-alert')}
@@ -285,38 +256,47 @@ function outlineMarkup() {
 }
 
 function followUpMarkup(outline) {
-  const answers = state.followUp?.query === outline.query ? state.followUp.answers : {};
-  const active = outline.questions.find(question => question.id === state.activeQuestion)?.id || outline.questions[0].id;
-  const count = outline.questions.filter(({ id }) => answers[id]?.trim()).length;
+  const followUp = state.followUp?.query === outline.query ? state.followUp : {};
+  const answers = followUp.answers || {};
+  const { questions } = outline;
+  const active = questions.find(question => question.id === followUp.step)?.id || questions[0].id;
+  const parts = questions.filter(question => question.thesisPart);
+  const draftSteps = questions.filter(question => question.thesisPart || question.id === 'draft');
+  const notes = questions.filter(question => !draftSteps.includes(question));
   return `<details class="panel follow-up" id="outline-questions" ${state.answerPanelOpen ? 'open' : ''}>
     <summary class="follow-up-heading">
       <span class="follow-up-icon">${svg('pencil')}</span>
       <span class="follow-up-title">Develop your outline</span>
-      <span class="follow-up-meta"><span id="question-count">${count} of ${outline.questions.length} answered</span>${svg('chevron-down')}</span>
+      <span class="follow-up-meta"><span id="question-count">${thesisPartCount(parts, answers)}</span>${svg('chevron-down')}</span>
     </summary>
     <form id="follow-up-form">
-      <div class="follow-up-tabs" role="tablist" aria-label="Outline questions">
-        ${outline.questions.map(({ id, label }) => `
-          <button type="button" id="question-tab-${id}" class="question-tab" role="tab" aria-selected="${id === active}"
-            aria-controls="question-panel-${id}" tabindex="${id === active ? 0 : -1}" data-action="question" data-id="${id}">
-            <span>${escape(label)}</span><span class="question-check" data-question-check="${id}" ${answers[id]?.trim() ? '' : 'hidden'}>${svg('check')}</span>
-          </button>`).join('')}
+      <div class="follow-up-tabs" role="tablist" aria-label="Thesis builder and outline notes">
+        ${questionTabs('Thesis builder', draftSteps, active, answers)}
+        ${questionTabs('Outline notes', notes, active, answers)}
       </div>
       <div class="follow-up-editor">
-        ${outline.questions.map(({ id, question }, index) => {
+        ${questions.map(({ id, question, thesisPart }, index) => {
           const step = thesisSteps[id];
+          const feedback = thesisFeedback(id, answers);
           return `<section id="question-panel-${id}" role="tabpanel" aria-labelledby="question-tab-${id}" ${id === active ? '' : 'hidden'}>
-            ${step ? `<header class="thesis-step">
-              <p class="thesis-step-number">Step ${index + 1} of ${outline.questions.length}</p>
+            <header class="thesis-step">
+              <p class="thesis-step-number">${thesisPart || id === 'draft' ? 'Step ' + (index + 1) + ' of ' + draftSteps.length : 'Outline notes'}</p>
               <h3>${escape(step.title)}</h3>
               <p id="thesis-guidance-${id}">${escape(step.guidance)}</p>
-            </header>` : ''}
+            </header>
+            ${id === 'draft' ? `<div class="thesis-assembly">
+              <h4>Your thesis parts</h4>
+              <dl id="thesis-parts" class="thesis-parts">${thesisPartsMarkup(parts, answers)}</dl>
+              <ol>
+                <li>State your claim and place it within the scope you named.</li>
+                <li>Connect the claim to your reason so the reader can see why it follows.</li>
+                <li>Say what changes in the design. Use a second sentence if the first is crowded.</li>
+              </ol>
+            </div>` : ''}
             <label for="outline-answer-${id}">${escape(question)}</label>
-            <textarea id="outline-answer-${id}" name="${id}" rows="4" maxlength="1800" placeholder="Write your answer…"
-              ${step ? 'aria-describedby="thesis-guidance-' + id + '"' : ''}>${escape(answers[id] || '')}</textarea>
-            ${step ? `<details class="thesis-check"><summary>${id === 'draft' ? 'Revision checklist' : 'Check this step'}</summary>
-              <ul>${step.checks.map(check => '<li>' + escape(check) + '</li>').join('')}</ul>
-            </details>` : ''}
+            <textarea id="outline-answer-${id}" name="${id}" rows="4" maxlength="1800" placeholder="${escape(step.placeholder)}"
+              aria-describedby="thesis-guidance-${id}">${escape(answers[id] || '')}</textarea>
+            <div id="thesis-feedback-${id}" class="thesis-feedback" aria-live="polite">${feedbackMarkup(feedback)}</div>
             ${id === 'draft' ? `<details class="thesis-check thesis-example">
               <summary>See a weak and a strong thesis</summary>
               <div class="thesis-example-pair">
@@ -329,9 +309,12 @@ function followUpMarkup(outline) {
         }).join('')}
       </div>
       <div class="follow-up-actions">
-        <p>Updating uses your answers, sources, and thesis draft to match the readings.</p>
         <div class="thesis-controls">
-          ${button('Next step', null, 'thesis-next', 'secondary', active === outline.questions.at(-1).id ? 'hidden' : '')}
+          ${button('Previous step', null, 'thesis-previous', 'secondary', active === questions[0].id ? 'hidden' : '')}
+          ${button('Next step', null, 'thesis-next', 'secondary', active === questions.at(-1).id ? 'hidden' : '')}
+        </div>
+        <div class="thesis-submit">
+          <p>Update the outline to use your notes and thesis draft.</p>
           ${state.updatingAnswers && !state.refining ? button('Stop', 'x', 'stop') :
             '<button class="button primary" type="submit">' + svg('sparkles') + '<span>Update outline</span></button>'}
         </div>
@@ -341,15 +324,64 @@ function followUpMarkup(outline) {
   </details>`;
 }
 
+function questionTabs(title, questions, active, answers) {
+  return `<p class="thesis-tab-group" aria-hidden="true">${title}</p>${questions.map(({ id, label }) => `
+    <button type="button" id="question-tab-${id}" class="question-tab" role="tab" aria-selected="${id === active}"
+      aria-controls="question-panel-${id}" tabindex="${id === active ? 0 : -1}" data-action="question" data-id="${id}">
+      <span>${escape(label)}</span><span class="question-check" data-question-check="${id}" ${answers[id]?.trim() ? '' : 'hidden'}>${svg('check')}</span>
+    </button>`).join('')}`;
+}
+
+function thesisPartCount(parts, answers) {
+  return parts.filter(({ id }) => answers[id]?.trim()).length + ' of ' + parts.length + ' parts filled';
+}
+
+function thesisPartsMarkup(parts, answers) {
+  return parts.map(({ id, label }) => {
+    const text = answers[id]?.trim();
+    const action = text ? 'Edit' : 'Add';
+    return `<div class="thesis-part">
+      <dt>${escape(label)}</dt>
+      <dd ${text ? '' : 'class="thesis-part-empty"'}>${text ? escape(text) : 'Still to add'}</dd>
+      <button type="button" class="text-button" data-action="thesis-edit" data-id="${id}" aria-label="${action} ${escape(label.toLowerCase())}">${action}</button>
+    </div>`;
+  }).join('');
+}
+
+function feedbackMarkup({ strength = '', next = '' }) {
+  return `<p class="thesis-strength" ${strength ? '' : 'hidden'}><strong>Working well</strong><span>${escape(strength)}</span></p>
+    <p class="thesis-nudge" ${next ? '' : 'hidden'}><strong>Try next</strong><span>${escape(next)}</span></p>`;
+}
+
+function updateThesisFeedback(id, answers) {
+  const panel = document.getElementById('thesis-feedback-' + id);
+  const { strength = '', next = '' } = thesisFeedback(id, answers);
+  for (const [selector, text] of [['.thesis-strength', strength], ['.thesis-nudge', next]]) {
+    const row = panel.querySelector(selector);
+    const content = row.querySelector('span');
+    if (content.textContent !== text) content.textContent = text;
+    row.hidden = !text;
+  }
+}
+
 function selectQuestion(tab, focus = false) {
-  const tabs = tab.closest('[role="tablist"]').querySelectorAll('[role="tab"]');
-  state.activeQuestion = tab.dataset.id;
+  const form = tab.closest('form');
+  const tabs = [...form.querySelectorAll('[role="tab"]')];
+  const { query, questions } = state.outline;
+  if (state.followUp?.query !== query) state.followUp = { query, answers: {} };
+  state.followUp.step = tab.dataset.id;
+  saveDraft({ ...loadDraft(), followUp: state.followUp });
   for (const option of tabs) {
     option.setAttribute('aria-selected', option === tab);
     option.tabIndex = option === tab ? 0 : -1;
     document.getElementById(option.getAttribute('aria-controls')).hidden = option !== tab;
   }
-  tab.closest('form').querySelector('[data-action="thesis-next"]').hidden = tab === tabs[tabs.length - 1];
+  form.querySelector('[data-action="thesis-next"]').hidden = tab === tabs.at(-1);
+  form.querySelector('[data-action="thesis-previous"]').hidden = tab === tabs[0];
+  if (tab.dataset.id === 'draft') {
+    form.querySelector('#thesis-parts').innerHTML = thesisPartsMarkup(questions.filter(question => question.thesisPart), state.followUp.answers);
+  }
+  updateThesisFeedback(tab.dataset.id, state.followUp.answers);
   if (focus) tab.focus();
 }
 
@@ -987,10 +1019,10 @@ app.addEventListener('input', event => {
     if (state.followUp?.query !== query) state.followUp = { query, answers: {} };
     state.followUp.answers[event.target.name] = event.target.value;
     saveDraft({ ...loadDraft(), followUp: state.followUp });
-    const questions = state.outline.questions;
-    const count = questions.filter(({ id }) => state.followUp.answers[id]?.trim()).length;
-    document.getElementById('question-count').textContent = count + ' of ' + questions.length + ' answered';
+    const parts = state.outline.questions.filter(question => question.thesisPart);
+    document.getElementById('question-count').textContent = thesisPartCount(parts, state.followUp.answers);
     document.querySelector('[data-question-check="' + event.target.name + '"]').hidden = !event.target.value.trim();
+    updateThesisFeedback(event.target.name, state.followUp.answers);
   }
 });
 
@@ -1141,11 +1173,22 @@ document.addEventListener('click', async event => {
       guide.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
       break;
     }
-    case 'thesis-next': {
-      const next = trigger.closest('form').querySelector('[role="tab"][aria-selected="true"]')?.nextElementSibling;
-      if (next) {
-        selectQuestion(next, true);
-        document.getElementById(next.getAttribute('aria-controls')).scrollIntoView({ block: 'nearest' });
+    case 'thesis-next':
+    case 'thesis-previous': {
+      const tabs = [...trigger.closest('form').querySelectorAll('[role="tab"]')];
+      const current = tabs.findIndex(tab => tab.getAttribute('aria-selected') === 'true');
+      const target = tabs[current + (action === 'thesis-next' ? 1 : -1)];
+      if (target) {
+        selectQuestion(target, true);
+        document.getElementById(target.getAttribute('aria-controls')).scrollIntoView({ block: 'nearest' });
+      }
+      break;
+    }
+    case 'thesis-edit': {
+      const tab = document.getElementById('question-tab-' + id);
+      if (tab) {
+        selectQuestion(tab);
+        document.getElementById('outline-answer-' + id).focus();
       }
       break;
     }
