@@ -1,4 +1,4 @@
-import{a as e,d as t,m as n,n as r,p as i,s as a,u as o}from"./index-CkPFqlLb.js";import{renderEvidence as s}from"./pdf-D6s5ObC5.js";var c=`:root {
+import{a as e,d as t,m as n,n as r,p as i,s as a,u as o}from"./index-DuJ4GEGe.js";import{renderEvidence as s}from"./pdf-hgcMMuBt.js";var c=`:root {
   --paper: #fff;
   --background: #f6f6f1;
   --ink: #242620;
@@ -42,6 +42,11 @@ h1 { font: 400 clamp(2.7rem, 7vw, 4.5rem)/.95 var(--serif); letter-spacing: -.02
 .contents ul { display: flex; flex-wrap: wrap; gap: 5px 14px; padding: 0; margin: 0; list-style: none; }
 .contents a { font-size: .86rem; font-weight: 650; }
 .outline-section { margin: 0 0 14px; padding: 14px; }
+.thesis-builder h2 { font-size: 1.16rem; margin-bottom: 8px; }
+.thesis-builder dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr)); gap: 8px; margin: 0; }
+.thesis-part { padding: 9px 11px; border-left: 2px solid #baaad5; background: #faf7fc; }
+.thesis-part dt { font-size: .89rem; font-weight: 720; color: var(--purple); }
+.thesis-part dd { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .9rem; }
 .section-heading { display: flex; align-items: flex-start; gap: 9px; margin-bottom: 7px; }
 .section-number { flex: 0 0 35px; display: inline-block; text-align: center; line-height: 35px; border-radius: 7px; background: var(--violet); color: var(--purple); font-size: .9rem; font-weight: 740; }
 .section-heading > div { flex: 1; min-width: 0; }
@@ -90,8 +95,10 @@ h1 { font: 400 clamp(2.7rem, 7vw, 4.5rem)/.95 var(--serif); letter-spacing: -.02
   h1 { font-size: 37pt; }
   .coverage { grid-template-columns: repeat(3, minmax(0,1fr)); }
   .metric { display: block; }
-  .masthead, .section-heading, .hero h1, .bibliography h2 { break-after: avoid; }
-  .section-plan, .evidence, .coverage, .bibliography li { break-inside: avoid; }
+  .masthead, .section-heading, .hero h1, .bibliography h2, .thesis-builder h2 { break-after: avoid; }
+  .section-plan, .evidence, .coverage, .bibliography li, .thesis-part { break-inside: avoid; }
+  .thesis-builder dl { display: block; }
+  .thesis-part + .thesis-part { margin-top: 6px; }
   .outline-section { border: 0; padding: 0; margin: 13px 0; }
   .proof img { max-height: 88mm; }
   p { orphans: 2; widows: 2; }
@@ -106,7 +113,7 @@ h1 { font: 400 clamp(2.7rem, 7vw, 4.5rem)/.95 var(--serif); letter-spacing: -.02
     <p class="note"><span class="note-number">${e.number}.</span>${t(e.note)}</p>
     ${e.warning?`<p class="note-warning">`+n(e.warning)+`</p>`:``}
     <details class="formats"><summary>Other citation formats</summary><dl>${s}</dl></details>
-  </article>`}function m(e,r,i,a){let o=e.thesisDraft,s=new Set(r.flatMap(e=>e.evidence.map(e=>e.label))),d=r.map((e,t)=>`<li><a href="#section-`+(t+1)+`">`+n(e.title)+`</a></li>`).join(``),m=i.length?`<section class="bibliography panel" id="bibliography"><h2>Chicago bibliography</h2><ol>${i.map(e=>`<li>`+t(e)+`</li>`).join(``)}</ol></section>`:``;return`<!doctype html>
+  </article>`}function m(e,r,i,a){let o=e.thesisDraft,s=e.thesisParts||[],d=new Set(r.flatMap(e=>e.evidence.map(e=>e.label))),m=r.map((e,t)=>`<li><a href="#section-`+(t+1)+`">`+n(e.title)+`</a></li>`).join(``),h=i.length?`<section class="bibliography panel" id="bibliography"><h2>Chicago bibliography</h2><ol>${i.map(e=>`<li>`+t(e)+`</li>`).join(``)}</ol></section>`:``;return`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -129,7 +136,7 @@ ${c}
     <h1>Essay outline</h1>
     <div class="focus">
       <div><h2>Research focus</h2><p>${n(e.query)}</p></div>
-      ${o?`<div class="thesis"><h2>Your thesis</h2><p>`+f(o,s)+`</p></div>`:``}
+      ${o?`<div class="thesis"><h2>Your thesis</h2><p>`+f(o,d)+`</p></div>`:``}
     </div>
   </header>
   <section aria-label="Assignment coverage">
@@ -141,16 +148,20 @@ ${c}
     ${a.sessions.length?`<p class="sessions">`+n(a.sessions.join(` · `))+`</p>`:``}
   </section>
   ${e.sourceNotes?`<section class="outline-section panel"><div class="section-plan"><h2>Your reading notes and citations</h2><p>`+n(e.sourceNotes).replace(/\n/g,`<br>`)+`</p></div></section>`:``}
-  <nav class="contents panel" aria-label="Outline contents"><h2>Outline contents</h2><ul>${d}${m?`<li><a href="#bibliography">Bibliography</a></li>`:``}</ul></nav>
+  <nav class="contents panel" aria-label="Outline contents"><h2>Outline contents</h2><ul>${s.length?`<li><a href="#thesis-builder">Thesis builder</a></li>`:``}${m}${h?`<li><a href="#bibliography">Bibliography</a></li>`:``}</ul></nav>
+  ${s.length?`<section class="outline-section panel thesis-builder" id="thesis-builder"><h2>Thesis builder</h2>
+    <dl>${s.map(({label:e,text:t})=>`<div class="thesis-part"><dt>${n(e)}</dt>
+      <dd${t?``:` class="muted"`}>${t?f(t,d):`To develop`}</dd></div>`).join(``)}</dl>
+  </section>`:``}
   ${r.map((e,t)=>`<section class="outline-section panel" id="section-${t+1}">
     <div class="section-plan">
       <header class="section-heading"><span class="section-number">${String(t+1).padStart(2,`0`)}</span><div><h2>${n(e.title)}</h2><small>${n(e.range)}</small></div></header>
       ${e.answer?`<p class="writing-move"><strong>`+n(e.answer.label)+`</strong><br>`+n(e.answer.text).replace(/\n/g,`<br>`)+`</p>`:`<p>`+n(e.question||e.prompt)+`</p>`}
-      ${e.move?`<p class="writing-move">`+f(e.move,s)+`</p>`:``}
+      ${e.move?`<p class="writing-move">`+f(e.move,d)+`</p>`:``}
     </div>
-    ${e.evidence.length?e.evidence.map(e=>p(e,s)).join(``):t>0&&t<4?`<p class="muted">Look for a passage that supports this writing move.</p>`:``}
+    ${e.evidence.length?e.evidence.map(e=>p(e,d)).join(``):t>0&&t<4?`<p class="muted">Look for a passage that supports this writing move.</p>`:``}
   </section>`).join(``)}
-  ${m}
+  ${h}
 </main>
 <script>document.getElementById('print-report').addEventListener('click', async () => {
   await document.fonts.ready;

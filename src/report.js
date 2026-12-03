@@ -48,6 +48,7 @@ function evidenceMarkup(item, labels) {
 
 function reportHTML(outline, sections, bibliography, coverage) {
   const thesis = outline.thesisDraft;
+  const thesisParts = outline.thesisParts || [];
   const labels = new Set(sections.flatMap(section => section.evidence.map(item => item.label)));
   const contents = sections.map((section, index) => '<li><a href="#section-' + (index + 1) + '">' + escape(section.title) + '</a></li>').join('');
   const bibliographyBlock = bibliography.length
@@ -88,7 +89,11 @@ ${styles}
     ${coverage.sessions.length ? '<p class="sessions">' + escape(coverage.sessions.join(' · ')) + '</p>' : ''}
   </section>
   ${outline.sourceNotes ? '<section class="outline-section panel"><div class="section-plan"><h2>Your reading notes and citations</h2><p>' + escape(outline.sourceNotes).replace(/\n/g, '<br>') + '</p></div></section>' : ''}
-  <nav class="contents panel" aria-label="Outline contents"><h2>Outline contents</h2><ul>${contents}${bibliographyBlock ? '<li><a href="#bibliography">Bibliography</a></li>' : ''}</ul></nav>
+  <nav class="contents panel" aria-label="Outline contents"><h2>Outline contents</h2><ul>${thesisParts.length ? '<li><a href="#thesis-builder">Thesis builder</a></li>' : ''}${contents}${bibliographyBlock ? '<li><a href="#bibliography">Bibliography</a></li>' : ''}</ul></nav>
+  ${thesisParts.length ? `<section class="outline-section panel thesis-builder" id="thesis-builder"><h2>Thesis builder</h2>
+    <dl>${thesisParts.map(({ label, text }) => `<div class="thesis-part"><dt>${escape(label)}</dt>
+      <dd${text ? '' : ' class="muted"'}>${text ? linkEvidence(text, labels) : 'To develop'}</dd></div>`).join('')}</dl>
+  </section>` : ''}
   ${sections.map((section, index) => `<section class="outline-section panel" id="section-${index + 1}">
     <div class="section-plan">
       <header class="section-heading"><span class="section-number">${String(index + 1).padStart(2, '0')}</span><div><h2>${escape(section.title)}</h2><small>${escape(section.range)}</small></div></header>

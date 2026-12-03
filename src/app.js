@@ -24,6 +24,7 @@ import { courseSessionLabel, courseSessions } from './sessions.js';
 import { needsOcr } from './reading-pages.js';
 import { referenceExport } from './reference-export.js';
 import { evidenceLocator, passageBounds } from './page-locator.js';
+import { outlineForExport } from './outline-export.js';
 
 const icons = { LayoutPanelTop, LibraryBig, Quote, Search, FileText,
   CircleHelp, Plus, Sparkles, Check, BookOpen, Upload, X, Image, Copy,
@@ -947,6 +948,7 @@ function showOutlineExports() {
   if (!state.outline) return;
   if (!state.loaded) return notify('Wait for the readings to finish opening before exporting.');
   showModal('Export outline', 'ESSAY WORKSPACE', `<div class="dialog-form export-formats">
+    <p class="form-hint">Each outline format includes your current thesis-builder notes.</p>
     <div class="export-option"><div><strong>Fill-in-the-blank worksheet</strong><p>An editable Word file with your notes, prompts, and space to write.</p></div>${worksheetButton()}</div>
     <div class="export-option"><div><strong>Illustrated outline</strong><p>Highlighted passages, citations, and a print-ready layout.</p></div>${button('Prepare illustrated report', 'image', 'prepare-report')}</div>
     <div class="export-option"><div><strong>Plain-text outline</strong><p>A Markdown file with your plan and citations.</p></div>${button('Download Markdown', 'file-text', 'export-markdown')}</div>
@@ -957,13 +959,12 @@ function showOutlineExports() {
 }
 
 async function exportWorksheet() {
-  const outline = state.outline;
-  if (!outline) return;
-  const answers = state.followUp?.query === outline.query ? { ...state.followUp.answers } : {};
+  if (!state.outline) return;
+  const outline = outlineForExport(state.outline, state.followUp);
   setProgress('worksheet', 'Preparing your Word worksheet…');
   try {
     const { createWorksheet } = await import('./worksheet.js');
-    const blob = await createWorksheet(outline, answers, state.readings);
+    const blob = await createWorksheet(outline, state.readings);
     const url = URL.createObjectURL(blob);
     download(url, 'ARCH-602-outline-worksheet.docx');
     setTimeout(() => URL.revokeObjectURL(url), 1500);
@@ -975,12 +976,14 @@ async function exportWorksheet() {
 }
 
 function exportMarkdown() {
-  const outline = state.outline;
-  if (!outline) return;
+  if (!state.outline) return;
+  const outline = outlineForExport(state.outline, state.followUp);
   setProgress('markdown', 'Preparing the Markdown outline…');
   try {
     const lines = ['# ARCH 602 Design Theory Essay Outline', '', 'Research prompt: ' + outline.query, ''];
     if (outline.thesisDraft) lines.push('## Your thesis', '', outline.thesisDraft, '');
+    lines.push('## Thesis builder', '');
+    for (const { label, text } of outline.thesisParts) lines.push('### ' + label, '', text || '_To develop_', '');
     if (outline.sourceNotes) lines.push('## Your reading notes and citations', '', outline.sourceNotes, '');
     const bibliography = new Map();
     for (const [index, section] of outline.sections.entries()) {
@@ -1012,9 +1015,9 @@ function exportMarkdown() {
 }
 
 async function exportOutline() {
-  const outline = state.outline;
-  if (!outline) return;
+  if (!state.outline) return;
   if (!state.loaded) return notify('Wait for the readings to finish opening before exporting.');
+  const outline = outlineForExport(state.outline, state.followUp);
   exportController?.abort();
   if (reportURL) URL.revokeObjectURL(reportURL);
   reportURL = undefined;

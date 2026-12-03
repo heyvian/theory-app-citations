@@ -9,7 +9,7 @@ Margin is an ARCH 602 research guide that helps students define their own thesis
 
 Name a source and a printed page, PDF page, or section in your reading notes to bring that location into the outline. Margin flags references it cannot resolve and describes the connection for passages it can match.
 
-The outline can be exported as an editable Word worksheet with writing prompts and space to fill in, a Markdown file, or an illustrated HTML report. Open the report and choose **Print / Save PDF** for a printable copy with highlighted passages.
+The outline can be exported as an editable Word worksheet with writing prompts and space to fill in, a Markdown file, or an illustrated HTML report. Each includes the current thesis-builder notes and any thesis draft. Open the report and choose **Print / Save PDF** for a printable copy with highlighted passages.
 
 Basic combines keyword and named-source matching with a guide to 32 course topics linked to exact passages. Advanced also compares the prompt, follow-up answers, and uploaded passages with a compact semantic index built from the course readings. It loads less than 1 MB from the site. Both modes run on GitHub Pages with drafts and uploaded PDFs kept in the browser.
 

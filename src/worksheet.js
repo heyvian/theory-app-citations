@@ -29,26 +29,23 @@ function field(label, value) {
   ];
 }
 
-export async function createWorksheet(outline, answers, readings) {
+export async function createWorksheet(outline, readings) {
   const sourceById = new Map(readings.map(reading => [reading.id, reading]));
-  const thesisParts = outline.questions.filter(question => question.thesisPart);
   const children = [
     text('MARGIN BY DR. FIXBOI  /  ARCH 602', { color: '695084', bold: true, size: 20 }),
     heading('Design theory essay worksheet', HeadingLevel.TITLE),
     text('Fill in the spaces with your own ideas. Use the reading suggestions to decide what supports or challenges your argument.'),
     ...field('Research question or working idea', outline.query),
     heading('Build your thesis'),
-    ...thesisParts.flatMap(part => field(part.label, answers[part.id]?.trim())),
+    ...outline.thesisParts.flatMap(part => field(part.label, part.text)),
     text('Connect your claim to its reason. Name the conditions where it holds and say how it would change a design decision.'),
-    ...field('My thesis in one or two sentences', answers.draft?.trim() ?? outline.thesisDraft),
-    ...field('Reading notes and citations', answers.sources?.trim() ?? outline.sourceNotes),
+    ...field('My thesis in one or two sentences', outline.thesisDraft),
+    ...field('Reading notes and citations', outline.sourceNotes),
   ];
 
   for (const [index, section] of outline.sections.entries()) {
-    const question = outline.questions.find(item => item.section === index);
-    const answer = (question && answers[question.id]?.trim()) ?? section.answer?.text;
     children.push(heading((index + 1) + '. ' + section.title), text(section.range, { color: '695E74' }), text(section.prompt));
-    if (answer) children.push(...field(question?.label || section.answer.label, answer));
+    if (section.answer) children.push(...field(section.answer.label, section.answer.text));
     for (const prompt of sectionFields[index] || []) children.push(...field(prompt));
     if (index < 1 || index > 3) continue;
     const sources = section.evidence.flatMap(item => {

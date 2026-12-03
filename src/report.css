@@ -42,6 +42,11 @@ h1 { font: 400 clamp(2.7rem, 7vw, 4.5rem)/.95 var(--serif); letter-spacing: -.02
 .contents ul { display: flex; flex-wrap: wrap; gap: 5px 14px; padding: 0; margin: 0; list-style: none; }
 .contents a { font-size: .86rem; font-weight: 650; }
 .outline-section { margin: 0 0 14px; padding: 14px; }
+.thesis-builder h2 { font-size: 1.16rem; margin-bottom: 8px; }
+.thesis-builder dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr)); gap: 8px; margin: 0; }
+.thesis-part { padding: 9px 11px; border-left: 2px solid #baaad5; background: #faf7fc; }
+.thesis-part dt { font-size: .89rem; font-weight: 720; color: var(--purple); }
+.thesis-part dd { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .9rem; }
 .section-heading { display: flex; align-items: flex-start; gap: 9px; margin-bottom: 7px; }
 .section-number { flex: 0 0 35px; display: inline-block; text-align: center; line-height: 35px; border-radius: 7px; background: var(--violet); color: var(--purple); font-size: .9rem; font-weight: 740; }
 .section-heading > div { flex: 1; min-width: 0; }
@@ -90,8 +95,10 @@ h1 { font: 400 clamp(2.7rem, 7vw, 4.5rem)/.95 var(--serif); letter-spacing: -.02
   h1 { font-size: 37pt; }
   .coverage { grid-template-columns: repeat(3, minmax(0,1fr)); }
   .metric { display: block; }
-  .masthead, .section-heading, .hero h1, .bibliography h2 { break-after: avoid; }
-  .section-plan, .evidence, .coverage, .bibliography li { break-inside: avoid; }
+  .masthead, .section-heading, .hero h1, .bibliography h2, .thesis-builder h2 { break-after: avoid; }
+  .section-plan, .evidence, .coverage, .bibliography li, .thesis-part { break-inside: avoid; }
+  .thesis-builder dl { display: block; }
+  .thesis-part + .thesis-part { margin-top: 6px; }
   .outline-section { border: 0; padding: 0; margin: 13px 0; }
   .proof img { max-height: 88mm; }
   p { orphans: 2; widows: 2; }
