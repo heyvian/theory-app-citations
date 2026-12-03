@@ -23,6 +23,7 @@ import { thesisFeedback, thesisSteps } from './thesis.js';
 import { courseSessionLabel, courseSessions } from './sessions.js';
 import { needsOcr } from './reading-pages.js';
 import { referenceExport } from './reference-export.js';
+import { evidenceLocator, passageBounds } from './page-locator.js';
 
 const icons = { LayoutPanelTop, LibraryBig, Quote, Search, FileText,
   CircleHelp, Plus, Sparkles, Check, BookOpen, Upload, X, Image, Copy,
@@ -54,7 +55,7 @@ const views = [
 const state = {
   view: views.some(([id]) => id === urlView) ? urlView : 'workspace',
   readings: [], prompt: initial.prompt || '', outline: initial.outline || null,
-  followUp: initial.followUp || null, answerPanelOpen: true,
+  followUp: initial.followUp || null, answerPanelOpen: Boolean(initial.outline),
   language: initial.fullModelOptIn && initial.language === 'synthesis' ? 'synthesis'
     : initial.fullModelOptIn && initial.language === 'semantic' ? 'semantic'
     : ['prepared', 'semantic'].includes(initial.language) || initial.connectionModelOptIn ? 'prepared' : 'keywords',
@@ -187,7 +188,7 @@ function workspace() {
     </section>
     <div class="workspace-grid">
       <section class="panel compose">
-        <header class="panel-header"><div class="section-icon olive">${svg('pencil')}</div><div><h2>Shape your argument</h2><p>Start with a question or working idea. The thesis guide helps you develop it in your own words.</p></div></header>
+        <header class="panel-header"><div class="section-icon olive">${svg('pencil')}</div><div><h2>Shape your argument</h2><p>Start with a question or working idea. The thesis builder helps you develop it in your own words.</p></div></header>
         <form id="research-form">
           <div class="label-row"><label for="research-prompt">Your research prompt</label><button type="button" class="text-button" data-action="example">Use an example</button></div>
           <textarea id="research-prompt" rows="5" maxlength="5000" placeholder="What are you trying to argue, and what design decision might it change?">${escape(state.prompt)}</textarea>
@@ -229,28 +230,47 @@ function outlineMarkup() {
   const coverage = outlineCoverage(outline, state.readings);
   const thesis = outline.thesisDraft;
   const changed = outline.readingIds.length !== state.readings.length || outline.readingIds.some(id => !getReading(id));
+  const sectionLinks = ['Question', 'Position', 'Criteria', 'Design decision', 'Reflection'];
   return `
     <div class="outline-focus panel">
       <div class="section-icon olive">${svg('sparkles')}</div>
       <div class="outline-focus-text"><h3>${thesis ? 'Your thesis' : 'Research focus'}</h3><p>${escape(thesis || outline.query)}</p></div>
-      ${outline.questions?.length ? button('Thesis builder', 'book-open', 'thesis-guide', 'light', 'aria-controls="outline-questions"') : ''}
+      ${outline.questions?.length ? `<div class="outline-next">
+        <p>${thesis ? 'Refine your thesis or add a citation you want to use.' : 'Develop your claim or bring in a passage you already want to use.'}</p>
+        <div class="outline-next-actions">
+          ${button('Thesis builder', 'pencil', 'thesis-guide', 'primary', 'aria-controls="outline-questions"')}
+          ${button('Reading notes', 'book-open', 'outline-reading-notes', 'secondary', 'aria-controls="outline-questions"')}
+        </div>
+      </div>` : ''}
     </div>
+    <nav class="outline-jump" aria-label="Outline sections">
+      ${sectionLinks.map((label, index) => button(label, null, 'outline-jump', 'secondary', 'data-id="' + index + '"')).join('')}
+    </nav>
+    ${outline.citationIssues?.length ? `<section class="callout coverage-help citation-issues">
+      ${svg('triangle-alert')}<div><strong>Check the citations you entered</strong>
+      <ul>${outline.citationIssues.map(issue => `<li><strong>${escape(issue.location)}</strong><p>${escape(issue.message)}</p>
+        ${button(issue.field === 'prompt' ? 'Edit research prompt' : issue.field === 'sources' || !issue.field ? 'Edit reading notes' : 'Edit your answer',
+          null, 'outline-reading-notes', 'secondary', 'data-id="' + escape(issue.field || 'sources') + '"')}
+      </li>`).join('')}</ul></div>
+    </section>` : ''}
     ${changed ? '<p class="callout">' + svg('triangle-alert') + ' Your library has changed. Generate the outline again to include new or removed readings.</p>' : ''}
     ${state.loaded && (coverage.assigned < 8 || coverage.sessions.length !== 3) ? `<div class="callout coverage-help">${svg('triangle-alert')}
       <div><p>The assignment asks for at least eight assigned readings from three course sessions. This outline cites ${coverage.assigned} assigned ${coverage.assigned === 1 ? 'reading' : 'readings'} from ${coverage.sessions.length} tagged ${coverage.sessions.length === 1 ? 'session' : 'sessions'}.</p>
+      ${!coverage.untagged ? '<p>Develop your claim or add a reading you already know to improve coverage.</p>' : ''}
       ${coverage.untagged ? '<p>To count the remaining untagged readings, choose their course sessions under Edit details in the Reading library.</p>' : ''}
       </div>${coverage.untagged ? button('Review reading tags', 'book-open', 'library-view') : ''}</div>` : ''}
     ${outline.questions?.length ? followUpMarkup(outline) : ''}
     ${outline.sourceNotes ? '<details class="panel outline-source-notes"><summary>Your reading notes and citations</summary><p>' + escape(outline.sourceNotes) + '</p></details>' : ''}
     ${outline.sections.map((section, index) => {
       const evidence = section.evidence.filter(item => getReading(item.readingId));
-      return `<article class="panel outline-section">
-        <header><span class="outline-index">${formatNumber(index + 1)}</span><div><h3>${section.title}</h3><p>${section.range}</p></div></header>
+      return `<article class="panel outline-section" id="outline-section-${index}" tabindex="-1" aria-labelledby="outline-section-title-${index}">
+        <header><span class="outline-index">${formatNumber(index + 1)}</span><div><h3 id="outline-section-title-${index}">${section.title}</h3><p>${section.range}</p></div></header>
         ${section.answer ? '<div class="outline-answer"><strong>' + escape(section.answer.label) + '</strong><p>' + escape(section.answer.text) + '</p></div>'
           : '<p>' + escape(section.prompt) + '</p>'}
         ${section.task ? '<p class="writing-move">' + escape(section.task) + '</p>' : ''}
         ${evidence.length ? '<div class="section-evidence">' + evidence.map(item => evidenceCard(item, 'outline', 'S' + (index + 1) + 'P' + (section.evidence.indexOf(item) + 1))).join('') + '</div>' :
-          index > 0 && index < 4 ? '<p class="no-evidence">Look for a passage that supports this move before drafting this section.</p>' : ''}
+          index > 0 && index < 4 ? '<div class="outline-evidence-empty"><p>Try adding a more specific idea or a reading you want this section to use.</p>' +
+            button('Search readings', 'search', 'search-view') + '</div>' : ''}
       </article>`;
     }).join('')}`;
 }
@@ -294,8 +314,9 @@ function followUpMarkup(outline) {
               </ol>
             </div>` : ''}
             <label for="outline-answer-${id}">${escape(question)}</label>
+            ${id === 'sources' ? '<p class="reading-location-help" id="reading-location-help">Name a reading and a location, such as “Benjamin, section XV” or “Benjamin, PDF page 14.” Use “PDF page” for the page shown by your viewer.</p>' : ''}
             <textarea id="outline-answer-${id}" name="${id}" rows="4" maxlength="1800" placeholder="${escape(step.placeholder)}"
-              aria-describedby="thesis-guidance-${id}">${escape(answers[id] || '')}</textarea>
+              aria-describedby="thesis-guidance-${id}${id === 'sources' ? ' reading-location-help' : ''}">${escape(answers[id] || '')}</textarea>
             <div id="thesis-feedback-${id}" class="thesis-feedback" aria-live="polite">${feedbackMarkup(feedback)}</div>
             ${id === 'draft' ? `<details class="thesis-check thesis-example">
               <summary>See a weak and a strong thesis</summary>
@@ -414,18 +435,21 @@ function evidenceCard(item, collection, label = '') {
   if (!reading) return '';
   const use = collection === 'outline' ? citationUse(item, label) : '';
   const sourceDetails = [reading.meta.authors, courseSessionLabel(reading.meta.session)].filter(Boolean).join(' · ');
+  const useLabel = item.anchor || (use && use !== item.use) ? 'How it connects' : 'Connection to test';
+  const location = item.requestedLocator?.section ? 'Section ' + item.requestedLocator.value : 'PDF page ' + item.page;
   return `<button type="button" class="evidence-card${collection === 'search' ? ' search-result' : ''}" data-action="evidence" data-collection="${collection}" data-key="${escape(candidateKey(item))}">
     <span class="evidence-heading">
       <span class="evidence-icon">${svg('file-text')}</span>
       <span class="evidence-source"><strong>${label ? '<small>' + label + '</small> ' : ''}${escape(readingTitle(reading))}</strong>
         ${sourceDetails ? '<span class="evidence-location">' + escape(sourceDetails) + '</span>' : ''}
+        ${item.requested ? '<span class="evidence-request">From your notes · ' + escape(item.requested) + '</span>' : ''}
       </span>${svg('chevron-right')}
     </span>
     <span class="evidence-passage">
-      <span class="evidence-label">${svg('quote')} Quoted passage <span class="evidence-location">PDF page ${item.page}</span></span>
+      <span class="evidence-label">${svg('quote')} Quoted passage <span class="evidence-location">${escape(location)}</span></span>
       <span class="excerpt">${markedText(item.text, collection === 'search' ? state.search : '')}</span>
     </span>
-    ${use ? '<span class="evidence-guidance"><span class="evidence-label">' + svg('pencil') + ' Margin’s reading prompt</span><span class="evidence-use">' + escape(use) + '</span></span>' : ''}
+    ${use ? '<span class="evidence-guidance"><span class="evidence-label">' + svg('pencil') + ' ' + useLabel + '</span><span class="evidence-use">' + escape(use) + '</span></span>' : ''}
   </button>`;
 }
 
@@ -644,10 +668,10 @@ async function showEvidence(item, { full = false, highlighted = true, query = ''
     return;
   }
   if (modalState !== view) return;
-  const { pageLocator, passageBounds, renderEvidence } = tools;
+  const { renderEvidence } = tools;
   const passageLines = page.lines.slice(item.start, item.end + 1);
   const region = passageBounds(page, item.start, item.end);
-  const locator = pageLocator(reading, page, region);
+  const locator = evidenceLocator(reading, page, region, item);
   view.locator = locator;
   modalFormats = citationFormats(reading.meta, locator);
   const missing = missingFields(reading.meta);
@@ -662,7 +686,7 @@ async function showEvidence(item, { full = false, highlighted = true, query = ''
       ${button('Download PNG', 'download', 'save-image', 'secondary', 'id="save-image" disabled')}
       ${button(reading.sourcePath ? 'Open original image' : 'Open original PDF', 'file-text', 'open-pdf', 'secondary')}</div>
       <details class="transcript"><summary>Passage transcript</summary><blockquote>${markedText(item.text, query)}</blockquote></details>
-      ${note ? '<section class="proof-note"><h3>How you could use this citation</h3><p>' + escape(note) + '</p></section>' : ''}
+      ${note ? '<section class="proof-note"><h3>' + (item.anchor ? 'How it connects' : 'Connection to test') + '</h3><p>' + escape(note) + '</p></section>' : ''}
       ${missing.length || !reading.meta.confirmed || locator.provisional ? `<div class="callout metadata-callout">${svg('triangle-alert')}<span>${missing.length ? 'Missing details: ' + escape(missing.join(', ')) + '.' : locator.provisional ? 'Confirm the printed page number for the citation.' : 'Check the publication details before submitting.'}</span>
         <button type="button" class="text-button" data-action="edit-evidence" data-id="${escape(reading.id)}">Edit details</button></div>` : ''}
       <div class="style-tabs" aria-label="Citation style">${['Chicago 17', 'APA 7', 'MLA 9'].map(style =>
@@ -917,11 +941,44 @@ function downloadReferences(format, scope) {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
+const worksheetButton = () => button('Download Word worksheet', 'download', 'export-worksheet', 'primary');
+
+function showOutlineExports() {
+  if (!state.outline) return;
+  if (!state.loaded) return notify('Wait for the readings to finish opening before exporting.');
+  showModal('Export outline', 'ESSAY WORKSPACE', `<div class="dialog-form export-formats">
+    <div class="export-option"><div><strong>Fill-in-the-blank worksheet</strong><p>An editable Word file with your notes, prompts, and space to write.</p></div>${worksheetButton()}</div>
+    <div class="export-option"><div><strong>Illustrated outline</strong><p>Highlighted passages, citations, and a print-ready layout.</p></div>${button('Prepare illustrated report', 'image', 'prepare-report')}</div>
+    <div class="export-option"><div><strong>Plain-text outline</strong><p>A Markdown file with your plan and citations.</p></div>${button('Download Markdown', 'file-text', 'export-markdown')}</div>
+    ${progressMarkup('worksheet')}
+    ${progressMarkup('markdown')}
+    ${referenceButtons('outline')}
+  </div>`);
+}
+
+async function exportWorksheet() {
+  const outline = state.outline;
+  if (!outline) return;
+  const answers = state.followUp?.query === outline.query ? { ...state.followUp.answers } : {};
+  setProgress('worksheet', 'Preparing your Word worksheet…');
+  try {
+    const { createWorksheet } = await import('./worksheet.js');
+    const blob = await createWorksheet(outline, answers, state.readings);
+    const url = URL.createObjectURL(blob);
+    download(url, 'ARCH-602-outline-worksheet.docx');
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  } catch {
+    notify('Could not prepare the Word worksheet. Try downloading it again.');
+  } finally {
+    setProgress('worksheet');
+  }
+}
+
 function exportMarkdown() {
   const outline = state.outline;
   if (!outline) return;
   setProgress('markdown', 'Preparing the Markdown outline…');
-  getPdf().then(({ pageLocator, passageBounds }) => {
+  try {
     const lines = ['# ARCH 602 Design Theory Essay Outline', '', 'Research prompt: ' + outline.query, ''];
     if (outline.thesisDraft) lines.push('## Your thesis', '', outline.thesisDraft, '');
     if (outline.sourceNotes) lines.push('## Your reading notes and citations', '', outline.sourceNotes, '');
@@ -932,9 +989,9 @@ function exportMarkdown() {
       if (section.task) lines.push(section.task, '');
       for (const item of section.evidence) {
         const reading = getReading(item.readingId);
-        if (!reading) continue;
-        const page = reading.pages.find(page => page.number === item.page);
-        const locator = pageLocator(reading, page, passageBounds(page, item.start, item.end));
+        const page = reading?.pages.find(page => page.number === item.page);
+        if (!page) continue;
+        const locator = evidenceLocator(reading, page, passageBounds(page, item.start, item.end), item);
         const formats = citationFormats(reading.meta, locator);
         const workKey = reading.meta.courseReadingKey || reading.id;
         if (!bibliography.has(workKey)) bibliography.set(workKey, citationText(formats[2]));
@@ -947,7 +1004,11 @@ function exportMarkdown() {
     const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/markdown' }));
     download(url, 'ARCH-602-essay-outline.md');
     setTimeout(() => URL.revokeObjectURL(url), 1500);
-  }).catch(() => notify('Could not prepare the Markdown outline.')).finally(() => setProgress('markdown'));
+  } catch {
+    notify('Could not prepare the Markdown outline.');
+  } finally {
+    setProgress('markdown');
+  }
 }
 
 async function exportOutline() {
@@ -966,7 +1027,8 @@ async function exportOutline() {
     <div class="dialog-form">
       ${progressMarkup('report')}
       ${progressMarkup('markdown')}
-      <div class="dialog-actions">${markdownButton}</div>
+      ${progressMarkup('worksheet')}
+      <div class="dialog-actions export-actions">${worksheetButton()}${markdownButton}</div>
       ${referenceButtons('outline')}
     </div>`);
   const statusNode = dialog.querySelector('[data-operation="report"]');
@@ -986,7 +1048,9 @@ async function exportOutline() {
         <p role="status">${summary}</p>
         <p class="form-hint export-hint">Open the report and choose Print / Save PDF, or download the standalone HTML file.</p>
         ${progressMarkup('markdown')}
+        ${progressMarkup('worksheet')}
         <div class="dialog-actions export-actions">
+          ${worksheetButton()}
           ${markdownButton}
           <a class="button secondary" href="${escape(reportURL)}" download="ARCH-602-essay-outline.html">${svg('download')}<span>Download HTML</span></a>
           <a class="button primary" href="${escape(reportURL)}" target="_blank" rel="noopener noreferrer">Open report</a>
@@ -1165,12 +1229,32 @@ document.addEventListener('click', async event => {
       document.querySelector('#research-prompt')?.focus();
       break;
     case 'question': selectQuestion(trigger); break;
-    case 'thesis-guide': {
+    case 'thesis-guide':
+    case 'outline-reading-notes': {
+      if (id === 'prompt') {
+        document.getElementById('research-prompt').focus();
+        break;
+      }
       const guide = document.getElementById('outline-questions');
       if (!guide) break;
       guide.open = true;
-      guide.scrollIntoView({ block: 'start' });
-      guide.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
+      if (action === 'outline-reading-notes') {
+        const field = id || 'sources';
+        selectQuestion(document.getElementById('question-tab-' + field));
+        document.getElementById('outline-answer-' + field).focus({ preventScroll: true });
+        document.getElementById('question-panel-' + field).scrollIntoView({ block: 'start' });
+      } else {
+        const current = guide.querySelector('[aria-selected="true"]');
+        const question = state.outline.questions.find(item => item.id === current.dataset.id);
+        selectQuestion(question.thesisPart || question.id === 'draft' ? current : guide.querySelector('#question-tab-position'), true);
+        guide.scrollIntoView({ block: 'start' });
+      }
+      break;
+    }
+    case 'outline-jump': {
+      const section = document.getElementById('outline-section-' + id);
+      section?.focus({ preventScroll: true });
+      section?.scrollIntoView({ block: 'start' });
       break;
     }
     case 'thesis-next':
@@ -1288,7 +1372,9 @@ document.addEventListener('click', async event => {
         setProgress('remove-reading');
       }
       break;
-    case 'export': exportOutline(); break;
+    case 'export': showOutlineExports(); break;
+    case 'prepare-report': exportOutline(); break;
+    case 'export-worksheet': await exportWorksheet(); break;
     case 'export-markdown': exportMarkdown(); break;
     case 'export-reference': downloadReferences(format, trigger.dataset.scope); break;
   }

@@ -271,7 +271,21 @@ textarea::placeholder, input::placeholder { color: #77796e; }
 .outline-focus, .outline-section { margin-bottom: 10px; padding: 17px 20px; }
 .outline-focus { display: flex; flex-wrap: wrap; align-items: start; gap: 11px; background: #f6f8e9; }
 .outline-focus-text { flex: 1 1 210px; overflow-wrap: anywhere; }
-.outline-focus > .button { margin-inline-start: auto; }
+.outline-focus .outline-next { flex: 1 0 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding-top: 9px; border-top: 1px solid #e3e8cd; }
+.outline-focus .outline-next > p { flex: 1 1 190px; margin: 0; color: #4c5638; font-size: .9rem; }
+.outline-next-actions, .outline-jump { display: flex; flex-wrap: wrap; gap: 6px; }
+.outline-jump { margin-block: 12px; }
+.outline-jump .button { min-height: 34px; padding-inline: 9px; white-space: normal; }
+.citation-issues ul { margin: 6px 0 0; padding-inline-start: 19px; }
+.citation-issues li + li { margin-top: 6px; }
+.citation-issues .button { margin-top: 5px; min-height: 31px; }
+.reading-location-help { color: #65586f; font-size: .88rem; line-height: 1.46; }
+.evidence-request { justify-self: start; width: fit-content; max-width: 100%; margin-top: 3px; padding: 2px 6px; border-radius: 4px; background: #eef2df; color: #435528; font-size: .77rem; font-weight: 690; }
+.outline-evidence-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 12px; font-size: .89rem; color: var(--muted); margin-top: 9px; }
+.outline-section { scroll-margin-top: 72px; }
+.outline-section:focus-visible { outline: 2px solid #675184; outline-offset: 2px; }
+.follow-up { scroll-margin-top: 72px; }
+.follow-up-editor > section { scroll-margin-top: 72px; }
 .outline-focus h3, .outline-section h3 { font-size: 1.03rem; }
 .outline-focus p { margin-top: 3px; font-size: 1.01rem; line-height: 1.5; }
 .outline-section > header { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; }
@@ -389,3 +403,8 @@ input[type='checkbox'], input[type='radio'] { accent-color: #645489; width: 15px
 .proof-note p { margin: 0; line-height: 1.45; }
 .export-hint { margin-top: 6px; }
 .export-actions { flex-wrap: wrap; }
+.export-option { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; padding-block: 11px; border-bottom: 1px solid var(--line); }
+.export-option:first-child { padding-top: 0; }
+.export-option p { margin-top: 3px; font-size: .87rem; color: var(--muted); line-height: 1.45; }
+.export-option .button { white-space: normal; text-align: center; }
+.export-formats .operation-progress { margin-top: 10px; }

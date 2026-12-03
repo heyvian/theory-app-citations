@@ -1,4 +1,5 @@
-import { argumentGuidance, passageUse } from './argument.js';
+import { argumentGuidance, passageUse, reviewedConnection } from './argument.js';
+import { matchRequestedLocator, requestedSectionRanges, sourceRequests } from './source-requests.js';
 import { courseSessionLabel } from './sessions.js';
 import { needsOcr } from './reading-pages.js';
 import { preparedMatches } from './research-topics.js';
@@ -37,7 +38,7 @@ export function cleanQuery(text) {
   return text.trim().replace(/^(?:(?:working|my)\s+)?(?:research question|thesis|idea|topic)\s*[:–—-]\s*/i, '').trim();
 }
 
-const promptInstructions = new Set(('account apply applying argue case certain challenge compare comparison counterargument decision disagree evidence examine find investigate objection position reason test testing useful').split(' '));
+const promptInstructions = new Set(('account apply applying argue case certain challenge compare comparison counterargument decision disagree evidence examine find interested wondering investigate objection position reason test testing useful').split(' '));
 
 function subjectWords(text) {
   return words(text).filter(word => !promptInstructions.has(word.raw));
@@ -159,7 +160,7 @@ export function retrievalPool(query, readings) {
   });
 }
 
-function chooseSessions(pool, sessionByReading, workByReading) {
+function chooseSessions(pool, sessionByReading, workByReading, included) {
   const scores = new Map();
   for (const candidate of pool) {
     const session = sessionByReading.get(candidate.readingId);
@@ -173,7 +174,8 @@ function chooseSessions(pool, sessionByReading, workByReading) {
     const weights = [...candidates.values()].sort((a, b) => b - a);
     return { session, score: Math.min(weights.length, 4) * 3 + weights.slice(0, 3).reduce((sum, value) => sum + value, 0) / Math.min(weights.length, 3) };
   }).sort((a, b) => b.score - a.score);
-  return new Set(ranked.slice(0, 3).map(entry => entry.session));
+  return new Set([...included, ...ranked.filter(entry => !included.has(entry.session))
+    .slice(0, Math.max(0, 3 - included.size)).map(entry => entry.session)]);
 }
 
 const normalizedProse = text => text.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -200,14 +202,22 @@ export function generateOutline(query, readings, semantic = [], answers = {}, gu
   ];
   function matchIntent(passageWords) {
     return facets.map(facet => ({
+      id: facet.id,
       role: facet.role,
       answer: facet.answer,
       hits: [...facet.terms].filter(([key]) => passageWords.has(key)).map(([, term]) => term),
     })).filter(facet => facet.hits.length);
   }
+  const requests = sourceRequests(['sources', 'prompt', 'draft', 'reason', 'application'].map(field =>
+    ({ field, text: field === 'prompt' ? focus : answers[field] })), readings);
+  const requestedReadings = new Set(requests.map(request => request.readingId).filter(Boolean));
+  const citationIssues = requests.filter(request => request.issue)
+    .map(request => ({ field: request.field, location: request.label, message: request.issue }));
   const rawTerms = new Set(words(evidencePrompt, false).map(word => word.raw));
   const focusTitle = normalizedProse(evidencePrompt);
   const sourceNotes = answers.sources?.trim();
+  const ideaTerms = concepts([focus, ...Object.entries(answers).filter(([id]) => id !== 'sources').map(([, text]) => text)].join(' ')).terms;
+  const primaryTerms = concepts([focus, answers.position, answers.reason, answers.scope, answers.application, answers.draft].filter(Boolean).join(' ')).terms;
   const references = normalizedProse(sourceNotes || '');
   const names = new Set();
   const citedReadings = new Set();
@@ -215,7 +225,15 @@ export function generateOutline(query, readings, semantic = [], answers = {}, gu
     const title = normalizedProse(reading.meta.title || '');
     const identifiers = [title.length >= 12 ? title : '', reading.meta.doi, reading.meta.url]
       .filter(Boolean).map(normalizedProse);
-    if (identifiers.some(identifier => identifier && references.includes(identifier))) citedReadings.add(reading.id);
+    if (identifiers.some(identifier => identifier && references.includes(identifier))) {
+      citedReadings.add(reading.id);
+      for (const { key } of words(title)) {
+        if (!ideaTerms.has(key)) {
+          terms.delete(key);
+          facets.find(facet => facet.id === 'sources')?.terms.delete(key);
+        }
+      }
+    }
     const matchingAuthors = (reading.meta.authors || '').split(';').flatMap(author => {
       const name = author.trim().split(',')[0];
       const surname = name.split(/\s+/).at(-1).toLocaleLowerCase();
@@ -232,7 +250,8 @@ export function generateOutline(query, readings, semantic = [], answers = {}, gu
   }
   const docFrequency = new Map();
   const corpus = readings.map(reading => {
-    const keys = new Set(reading.pages.flatMap(page => page.lines.flatMap(line => words(line.text).map(word => word.key))));
+    const keys = new Set(reading.pages.filter(page => !page.frontMatter && !needsOcr(page))
+      .flatMap(page => page.lines.flatMap(line => words(line.text).map(word => word.key))));
     for (const key of terms.keys()) {
       if (keys.has(key)) docFrequency.set(key, (docFrequency.get(key) || 0) + 1);
     }
@@ -262,10 +281,11 @@ export function generateOutline(query, readings, semantic = [], answers = {}, gu
   const candidates = corpus.flatMap(({ reading, keys }) => {
     const titleKeys = new Set(words(reading.meta.title || '').map(word => word.key));
     const anchor = anchors.get(reading.meta.title);
-    if (!anchor && ![...terms.keys(), ...related].some(key => keys.has(key))) return [];
+    const reviewed = reviewedConnection(reading.meta.title, evidencePrompt);
+    if (!anchor && !reviewed && ![...terms.keys(), ...related].some(key => keys.has(key))) return [];
     const matches = reading.pages.flatMap(page => {
       const scored = lineWindows(page).flatMap(window => {
-        const verified = anchor?.passage.test(window.text) ? anchor : undefined;
+        const verified = anchor?.passage.test(window.text) ? anchor : reviewed?.passage.test(window.text) ? reviewed : undefined;
         const windowKeys = new Set(words(window.text).map(word => word.key));
         const direct = [...terms].filter(([key]) => windowKeys.has(key));
         const indirect = [...related].filter(key => windowKeys.has(key));
@@ -332,23 +352,32 @@ export function generateOutline(query, readings, semantic = [], answers = {}, gu
       semanticRole: result.semanticRole,
     });
   }
-  const evidencePool = [...combined.values()].map(candidate => ({
+  const evidencePool = [...combined.values()].filter(candidate => !requestedReadings.has(candidate.readingId)).map(candidate => ({
     ...candidate, score: candidate.score + (citedReadings.has(candidate.readingId) ? 15 : namedReadings.has(candidate.readingId) ? 7 : 0),
   }));
   const sessionByReading = new Map(readings.map(reading => [reading.id, reading.meta.assigned ? courseSessionLabel(reading.meta.session).toLowerCase() : '']));
   const workByReading = new Map(readings.map(reading => [reading.id, reading.meta.courseReadingKey || reading.id]));
-  const chosenSessions = chooseSessions(evidencePool, sessionByReading, workByReading);
   const readingById = new Map(readings.map(reading => [reading.id, reading]));
   const assignedWork = new Set();
   const assignedSessions = new Set();
   const usedReadings = new Set();
   const bySection = [[], [], []];
+  const generalTerms = new Set(['public', 'space', 'build', 'people', 'feel', 'make', 'use', 'different', 'new', 'good', 'part', 'small', 'time', 'way', 'thing', 'often']);
+  function strongMatch(candidate) {
+    if (candidate.anchor) return true;
+    const specific = candidate.terms.map(term => stem(term.toLowerCase())).filter(term => !generalTerms.has(term));
+    const primary = specific.filter(term => primaryTerms.has(term));
+    return (primary.length >= 2 && specific.length >= 2) ||
+      (primary.length && candidate.grounded && (specific.length >= 2 || candidate.similarity >= .68)) ||
+      (primary.length && specific.length >= 2 && candidate.similarity >= .71) ||
+      (candidate.grounded && candidate.similarity >= .76);
+  }
   function rankedFor(section) {
     return evidencePool.flatMap(candidate => {
       const session = sessionByReading.get(candidate.readingId);
       const work = workByReading.get(candidate.readingId);
       const reading = readingById.get(candidate.readingId);
-      if (usedReadings.has(work) || (session && !chosenSessions.has(session)) ||
+      if (!strongMatch(candidate) || usedReadings.has(work) || (session && !chosenSessions.has(session)) ||
         (candidate.anchor && candidate.anchor.section !== section)) return [];
       const sectionFacets = (candidate.facets || []).filter(facet => assignmentRoles[section].includes(facet.role));
       const topicalFit = Math.max(0, ...sectionFacets.map(facet => Math.min(3, facet.hits.length)));
@@ -363,9 +392,56 @@ export function generateOutline(query, readings, semantic = [], answers = {}, gu
     if (session) assignedSessions.add(session);
     if (assigned) assignedWork.add(work);
     usedReadings.add(work);
-    const use = candidate.anchor?.use || passageUse(candidate.text, candidate.terms, section, guidance);
+    const use = passageUse(candidate, section);
     bySection[section].push({ ...candidate, use });
   }
+  const requestedPassages = new Set();
+  for (const request of requests.filter(item => item.readingId)) {
+    const reading = readingById.get(request.readingId);
+    const sections = requestedSectionRanges(reading, request);
+    const noteTerms = concepts(request.terms).terms;
+    let best;
+    for (const page of reading.pages) {
+      if (request.kind === 'pdf' && (page.number < request.start || page.number > request.end)) continue;
+      const windows = lineWindows(page);
+      if (!windows.length && !page.frontMatter && !needsOcr(page)) {
+        page.lines.forEach((line, index) => {
+          if (line.text.trim().length >= 25) windows.push({ start: index, end: index, text: line.text.trim() });
+        });
+      }
+      for (const window of windows) {
+        const locator = matchRequestedLocator(reading, page, window, request, sections);
+        if (!locator) continue;
+        const keys = new Set(words(window.text).map(word => word.key));
+        const direct = [...terms].filter(([key]) => keys.has(key));
+        const facets = matchIntent(keys);
+        const verified = anchors.get(reading.meta.title);
+        const reviewed = reviewedConnection(reading.meta.title);
+        const anchor = verified?.passage.test(window.text) ? verified : reviewed?.passage.test(window.text) ? reviewed : undefined;
+        const candidate = {
+          ...window, readingId: reading.id, page: page.number, terms: direct.map(([, word]) => word), facets, anchor,
+          requested: request.label, ...(locator.value && { requestedLocator: locator }),
+        };
+        const sectionScores = assignmentRoles.map(roles => facets.filter(facet => roles.includes(facet.role))
+          .reduce((sum, facet) => sum + facet.hits.length * (facet.answer ? 2 : 1), 0));
+        const section = anchor?.section ?? sectionScores.indexOf(Math.max(...sectionScores));
+        const score = (anchor ? 36 : 0) + [...noteTerms.keys()].filter(key => keys.has(key)).length * 5 +
+          direct.reduce((sum, [key]) => sum + weights.get(key), 0) + Math.min(300, window.text.length) / 600;
+        if (!best || score > best.score) best = { candidate, section, score };
+      }
+    }
+    if (!best) {
+      citationIssues.push({ field: request.field, location: reading.meta.title + ' · ' + request.label, message: request.kind === 'print'
+        ? 'I couldn’t verify this printed page. Check the edition or name the PDF page instead.'
+        : 'I couldn’t find readable text at this location. Check the section heading, page number, or OCR.' });
+      continue;
+    }
+    const key = candidateKey(best.candidate);
+    if (requestedPassages.has(key)) continue;
+    requestedPassages.add(key);
+    addCandidate({ ...best, assigned: reading.meta.assigned, session: sessionByReading.get(reading.id), work: workByReading.get(reading.id) }, best.section);
+  }
+  const chosenSessions = chooseSessions(evidencePool.filter(strongMatch), sessionByReading, workByReading, assignedSessions);
   for (const section of bySection.keys()) {
     const verified = rankedFor(section).filter(item => item.candidate.anchor);
     for (const item of verified) {
@@ -375,10 +451,7 @@ export function generateOutline(query, readings, semantic = [], answers = {}, gu
   for (let position = 0; position < 3; position++) {
     for (let section = 0; section < bySection.length; section++) {
       if (bySection[section].length > position) continue;
-      const ranked = rankedFor(section).filter(({ candidate, topicalFit }) =>
-        candidate.anchor || namedReadings.has(candidate.readingId) || citedReadings.has(candidate.readingId) ||
-        candidate.terms.length >= Math.max(1, Math.min(guidance.passages ? 3 : 2, terms.size)) ||
-        topicalFit >= 2 || candidate.grounded || candidate.similarity >= 0.65);
+      const ranked = rankedFor(section);
       const newSession = position === 0 && ranked.find(item => item.session && !assignedSessions.has(item.session));
       const forCoverage = assignedWork.size < 8 && ranked.find(item => item.assigned);
       const chosen = newSession || forCoverage || ranked[0];
@@ -437,7 +510,7 @@ export function generateOutline(query, readings, semantic = [], answers = {}, gu
   }
   const thesisDraft = answers.draft?.trim();
   return { query: focus, created: Date.now(), readingIds, keyTopics, facets: intent.facets,
-    thesisDraft, sourceNotes, questions: guidance.questions, sections };
+    thesisDraft, sourceNotes, citationIssues, questions: guidance.questions, sections };
 }
 
 export const candidateKey = candidate => [candidate.readingId, candidate.page, candidate.start, candidate.end].join(':');

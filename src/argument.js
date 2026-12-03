@@ -91,23 +91,65 @@ export function argumentGuidance(focus) {
   return { questions: generalQuestions.map(question => ({ ...question, question: alternatives[question.id] || question.question })) };
 }
 
-export function passageUse(text, terms, section, plan) {
-  const clauses = text.split(/(?<=[.!?])\s+(?=[A-Z“"‘])|\s*;\s*/).filter(clause => clause.length >= 45);
-  const matchCount = clause => terms.filter(term => clause.toLowerCase().includes(term)).length;
-  const strongest = clauses.sort((a, b) => matchCount(b) - matchCount(a))[0] || text;
-  const excerpt = strongest.trim().split(/\s+/).slice(0, 13).join(' ').replace(/[.,;:]+$/, '');
-  const quote = '“' + excerpt + (excerpt.length < strongest.trim().replace(/[.,;:]+$/, '').length ? '…' : '') + '”';
-  const uses = [
-    'Read the claim around ' + quote + ' as a premise or objection to the proposed position.',
-    'Compare ' + quote + ' with the evidence you would gather before applying a design criterion.',
-    'Test whether ' + quote + ' points to a difference you can observe in the project or options you select.',
-  ];
-  if (plan?.passages) {
-    return [
-      'Use ' + quote + ' to test whether the representation includes the conditions of use the argument depends on.',
-      'Use ' + quote + ' to check what a plan or a walkthrough can establish about occupation.',
-      'Use ' + quote + ' to test what changes in use when the design changes.',
-    ][section];
+const reviewed = new Map([
+  ['The Work of Art in the Age of Mechanical Reproduction', {
+    cue: /\b(?:habit|occupation|reception|wayfinding|everyday|entrance|perception)\b/i,
+    passage: /tactile appropriation.{0,150}(?:habit|use)|architecture.{0,80}touch and sight/i, section: 1,
+    use: 'Benjamin argues that people come to know buildings through use and habit as well as sight. This gives you a reason to observe how people use the place over time when judging it.',
+  }],
+  ['Islands: The Settlement from Property to Care', {
+    cue: /\b(?:commons|communal|commoning|deeds?|ownership|property|tenure|care work)\b/i,
+    passage: /property as a universal principle.{0,130}legacy of settling.{0,130}communal life and care/i, section: 0,
+    use: 'Aureli and Giudici contrast land use governed by property with domestic practices organized around communal life and care. This gives you a distinction to test against who controls, uses, and cares for the site.',
+  }],
+  ['Between Irony and Sincerity', {
+    cue: /\b(?:iron\w*|sincer\w*|humou?r|jokes?|earnest)\b/i,
+    passage: /irony and sincerity are not mutually exclusive/i, section: 0,
+    use: 'Lai argues that irony and sincerity can coexist. This complicates any claim that a playful design gesture has to give up a serious purpose. What would let you see both at work in your example?',
+  }],
+  ['For the Absurd', {
+    cue: /\b(?:absurd\w*|humou?r|jokes?|incongruity)\b/i,
+    passage: /absurdity produces humor.{0,140}incongruity/i, section: 1,
+    use: 'Meredith connects absurd humor to non sequiturs, awkward relationships, and incongruity. Use those devices to distinguish what a design is doing from how an audience might react.',
+  }],
+  ['Awkward Position', {
+    cue: /\b(?:awkward\w*|clumsi\w*|humou?r|jokes?|incongruity)\b/i,
+    passage: /revel in clumsiness.{0,170}(?:Hill House|Tama Art University Library)/i, section: 2,
+    use: 'Zago points to several projects that make clumsiness part of their architectural character. Use one example to test whether the effect comes from a design choice or from how a viewer reads it.',
+  }],
+]);
+
+export function reviewedConnection(title, focus) {
+  const connection = reviewed.get(title);
+  return connection && (!focus || connection.cue.test(focus)) ? connection : undefined;
+}
+
+const noteNames = {
+  position: 'claim', reason: 'reason', scope: 'scope', application: 'design implication',
+  criteria: 'design criteria', reflection: 'revision test', draft: 'thesis', sources: 'reading notes',
+};
+
+export function passageUse(candidate, section) {
+  if (candidate.anchor) return candidate.anchor.use;
+  const facets = [...candidate.facets].sort((a, b) => b.hits.length - a.hits.length || Number(b.answer) - Number(a.answer));
+  const facet = facets.find(match => match.hits.length >= 2);
+  const terms = (facet?.hits || candidate.terms).slice(0, 3);
+  const note = facet?.answer && noteNames[facet.id] ? 'your ' + noteNames[facet.id] : 'your research question';
+  const language = new Intl.ListFormat('en', { type: 'conjunction' }).format(terms.map(term => '“' + term + '”'));
+  if (!terms.length && !candidate.topic) {
+    return candidate.requested ? 'You named this location in your notes. Identify the author’s argument here and decide which part of your outline it can inform.' : '';
   }
-  return uses[section];
+  const link = terms.length >= 2
+    ? 'This passage shares language with ' + note + ' around ' + language + '.'
+    : candidate.topic
+      ? 'This passage is related to ' + candidate.topic + '.'
+      : 'This passage touches on ' + language + ' in ' + note + '.';
+  const question = facet?.role === 'tension'
+    ? 'What condition or exception in the passage would make you qualify your claim?'
+    : [
+      'Does the author give you a reason for your claim, or a different way to understand it?',
+      'What would you look for in the project if you used the author’s idea as a criterion?',
+      'Which of your design options would this idea favor, and what would you need to observe to test that?',
+    ][section];
+  return link + ' ' + question;
 }

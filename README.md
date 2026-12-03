@@ -7,7 +7,9 @@ Margin is an ARCH 602 research guide that helps students define their own thesis
 - **Passage search** searches across indexed readings for a phrase or keywords and highlights the matching text. It works independently of outline generation.
 - **Citation desk** shows the source passage, Chicago 17 full and shortened notes and bibliography, APA 7 and MLA 9. Download individual references or the outline bibliography as RIS or BibTeX. Check the displayed metadata and printed page numbers before submitting. Chicago is the assignment's required style.
 
-The outline export produces a standalone HTML report with highlighted source screenshots, writing moves, Chicago notes, and a bibliography. Open it and choose **Print / Save PDF** for a printable copy. The export dialog also offers Markdown.
+Name a source and a printed page, PDF page, or section in your reading notes to bring that location into the outline. Margin flags references it cannot resolve and describes the connection for passages it can match.
+
+The outline can be exported as an editable Word worksheet with writing prompts and space to fill in, a Markdown file, or an illustrated HTML report. Open the report and choose **Print / Save PDF** for a printable copy with highlighted passages.
 
 Basic combines keyword and named-source matching with a guide to 32 course topics linked to exact passages. Advanced also compares the prompt, follow-up answers, and uploaded passages with a compact semantic index built from the course readings. It loads less than 1 MB from the site. Both modes run on GitHub Pages with drafts and uploaded PDFs kept in the browser.
 

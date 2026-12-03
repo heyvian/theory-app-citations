@@ -1,7 +1,8 @@
 import { citationFormats, citationHtml, missingFields } from './citations.js';
 import { escapeHtml as escape } from './html.js';
 import { outlineCoverage } from './outline.js';
-import { pageLocator, passageBounds, renderEvidence } from './pdf.js';
+import { renderEvidence } from './pdf.js';
+import { evidenceLocator, passageBounds } from './page-locator.js';
 import styles from './report.css?raw';
 import serifFont from '@fontsource/instrument-serif/files/instrument-serif-latin-400-normal.woff2?inline';
 import sansFont from '@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2?inline';
@@ -35,7 +36,7 @@ function evidenceMarkup(item, labels) {
   return `<article class="evidence" id="${item.label}">
     <div class="evidence-head"><span class="evidence-id">${item.label}</span><div><h3>${escape(item.title)}</h3>
       <p class="source-meta">${escape([item.author, item.session, pageInfo].filter(Boolean).join(' · '))}</p></div></div>
-    ${item.use ? '<p class="suggested-use"><strong>Suggested use</strong>' + linkEvidence(item.use, labels) + '</p>' : ''}
+    ${item.use ? '<p class="suggested-use"><strong>' + (item.reviewed ? 'How it connects' : 'Connection to test') + '</strong>' + linkEvidence(item.use, labels) + '</p>' : ''}
     ${proof}
     <blockquote class="transcript">${escape(item.text)}</blockquote>
     <p class="muted">${escape(item.fileName)} · ${escape(item.locator.basis)}${item.ocr ? ' · OCR transcript' : ''}${source}</p>
@@ -122,7 +123,7 @@ export async function prepareOutlineReport(outline, readings, progress, signal) 
       if (!page) return [];
       const lines = page.lines.slice(passage.start, passage.end + 1);
       const bounds = lines.length ? passageBounds(page, passage.start, passage.end) : undefined;
-      const locator = pageLocator(reading, page, bounds);
+      const locator = evidenceLocator(reading, page, bounds, passage);
       const formats = citationFormats(reading.meta, locator);
       const workKey = reading.meta.courseReadingKey || reading.id;
       const note = bibliography.has(workKey) ? formats[1] : formats[0];
@@ -140,6 +141,7 @@ export async function prepareOutlineReport(outline, readings, progress, signal) 
         title: reading.meta.readingLabel || reading.meta.title || reading.fileName,
         author: reading.meta.authors, session: reading.meta.session,
         text: passage.text, use: outline.synthesis?.uses?.[label] || passage.use,
+        reviewed: Boolean(passage.anchor || outline.synthesis?.uses?.[label]),
       }];
     }),
   }));

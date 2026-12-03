@@ -4,21 +4,15 @@ import ocrWorker from 'tesseract.js/dist/worker.min.js?url';
 import { initialMetadata } from './metadata.js';
 import { downloadDrivePdf } from './drive.js';
 import { needsOcr } from './reading-pages.js';
+import { bounds } from './page-locator.js';
+
+export { pageLocator, passageBounds } from './page-locator.js';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerSrc;
 
 const normalize = value => String(value ?? '').replace(/\s+/g, ' ').trim();
 const readable = text => (text.match(/[\p{L}\p{N}]/gu) || []).length;
 const numberedPage = /^(?:page\s+)?[\[\(—–-]?\s*(\d{1,4})\s*[\]\)—–-]?$/i;
-
-function bounds(items) {
-  return {
-    left: Math.min(...items.map(item => item.left)),
-    top: Math.min(...items.map(item => item.top)),
-    right: Math.max(...items.map(item => item.right)),
-    bottom: Math.max(...items.map(item => item.bottom)),
-  };
-}
 
 function getLines(content, viewport) {
   const items = content.items.flatMap(item => {
@@ -202,50 +196,6 @@ async function recognizePdf(worker, reading, progress) {
     const pages = reading.pages.map(page => updates.get(page.number) || page);
     return { ...reading, pages, detectedOffset: detectedNumbering(pages) };
   });
-}
-
-export function pageLocator(reading, page, region) {
-  const { firstPdfPage, firstPrintPage, pagesPerSheet, numberedSections } = reading.meta;
-  const center = region ? (region.left + region.right) / 2 : 0.5;
-  if (firstPdfPage && firstPrintPage && page.number >= Number(firstPdfPage)) {
-    const stride = Number(pagesPerSheet) === 2 ? 2 : 1;
-    const side = stride === 2 && center > 0.5 ? 1 : 0;
-    return { value: String(Number(firstPrintPage) + (page.number - Number(firstPdfPage)) * stride + side), basis: 'Your page mapping' };
-  }
-  const printCandidates = page.printCandidates || [];
-  if (printCandidates.some(candidate => candidate.x < 0.45) && printCandidates.some(candidate => candidate.x > 0.55)) {
-    const numbers = printCandidates.filter(candidate => (candidate.x > 0.5) === (center > 0.5));
-    if (numbers.length) return { value: numbers[0].value, basis: 'Detected printed page number · check the scanned spread' };
-  }
-  if (page.label && page.label !== String(page.number)) {
-    const value = page.label.replace(/^p(?:age)?\.?\s+(?=\d|[ivxlcdm]+$)/i, '').replace(/^\[(\d+)\]$/, '$1');
-    return { value, basis: 'Embedded PDF page label' };
-  }
-  if (reading.detectedOffset !== null && reading.detectedOffset !== undefined) {
-    const predicted = page.number + reading.detectedOffset;
-    if (predicted > 0 && (!page.printCandidate || Number(page.printCandidate) === predicted)) {
-      return { value: String(predicted), basis: 'Detected printed page number' };
-    }
-  }
-  if (page.printCandidate) return { value: page.printCandidate, basis: 'Detected printed page number' };
-  if (numberedSections && region) {
-    let heading;
-    for (const source of reading.pages) {
-      if (source.number > page.number) break;
-      for (const line of source.lines) {
-        const text = line.text.trim();
-        if (!/^(?:[IVX]{1,4}|PREFACE|EPILOGUE)$/.test(text)) continue;
-        if (source.number < page.number || line.top <= region.top) heading = text;
-        else if (line.top < region.bottom) heading = undefined;
-      }
-    }
-    if (heading && /^[IVX]+$/.test(heading)) return { value: heading, basis: 'Section heading in the supplied text', section: true };
-  }
-  return { value: String(page.number), basis: 'PDF page position · check the printed number', provisional: true };
-}
-
-export function passageBounds(page, start, end) {
-  return bounds(page.lines.slice(start, end + 1));
 }
 
 const originalPdfCache = new Map();
